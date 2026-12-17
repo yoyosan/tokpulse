@@ -4,7 +4,6 @@ use crate::live::{
 };
 use crate::model::ProviderId;
 use crate::notify::AlertManager;
-use crate::providers::collect_provider;
 use crate::report;
 use crate::settings::spawn_settings_server;
 use std::collections::HashMap;
@@ -72,37 +71,24 @@ fn health_rgb(level: HealthLevel) -> (u8, u8, u8) {
 }
 
 fn report_dir() -> PathBuf {
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".tokpulse")
-        .join("reports")
+    crate::db::state_dir().join("reports")
+}
+
+fn is_report_stale(p: &PathBuf) -> bool {
+    let Ok(meta) = std::fs::metadata(p) else {
+        return true;
+    };
+    let Ok(mt) = meta.modified() else {
+        return true;
+    };
+    mt.elapsed()
+        .map(|age| age > Duration::from_secs(300))
+        .unwrap_or(true)
 }
 
 fn regenerate_reports() -> PathBuf {
     let dir = report_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    let mut payloads = Vec::new();
-    let mut nav = Vec::new();
-    for id in ProviderId::ALL {
-        let recs = collect_provider(id);
-        if recs.is_empty() {
-            continue;
-        }
-        let payload = report::build_provider_payload(id, &recs);
-        nav.push(serde_json::json!({
-            "slug": id.slug(),
-            "name": id.display_name(),
-            "accent": id.accent(),
-        }));
-        payloads.push((id, payload));
-    }
-    let raw_payloads: Vec<_> = payloads.iter().map(|(_, p)| p.clone()).collect();
-    for (id, payload) in &payloads {
-        let html_path = dir.join(format!("{}.html", id.slug()));
-        let _ = report::write_provider_html(payload, &nav, &html_path);
-    }
-    let cmp = dir.join("compare.html");
-    let _ = report::write_compare_html(&raw_payloads, &cmp);
+    let _ = report::regenerate_all_reports(&dir);
     dir
 }
 
@@ -555,6 +541,7 @@ struct ProviderMenuHandles {
     #[cfg(target_os = "macos")]
     menu_index: isize,
     submenu: Submenu,
+    last_row_key: String,
     last_digest: String,
 }
 
@@ -607,7 +594,11 @@ impl MenuHandles {
         let m = cmd_mod();
 
         let verdict_headline = MenuItem::new("⚡ All agents idle (last 5 min)", false, None);
-        let verdict_detail = MenuItem::new("     Monitoring 5 local coding agents", false, None);
+        let verdict_detail = MenuItem::new(
+            "     Monitoring Claude · Gemini · Codex · DeepSeek · Kimi · ZCode · OpenCode",
+            false,
+            None,
+        );
         let _ = menu.append(&verdict_headline);
         let _ = menu.append(&verdict_detail);
         let _ = menu.append(&PredefinedMenuItem::separator());
@@ -623,6 +614,7 @@ impl MenuHandles {
                 #[cfg(target_os = "macos")]
                 menu_index: 3 + idx as isize,
                 submenu,
+                last_row_key: String::new(),
                 last_digest: String::new(),
             });
         }
@@ -708,31 +700,51 @@ impl MenuHandles {
         } else {
             self.verdict_headline
                 .set_text("⚡ All agents idle (last 5 min)");
-            self.verdict_detail
-                .set_text("     Monitoring Claude · Gemini · Codex · Kimi · ZCode");
+            self.verdict_detail.set_text(
+                "     Monitoring Claude · Gemini · Codex · DeepSeek · Kimi · ZCode · OpenCode",
+            );
         }
 
         for h in &mut self.providers {
             let Some(p) = snap.providers.iter().find(|x| x.id == h.id) else {
                 continue;
             };
-            apply_submenu_row(
-                #[cfg(target_os = "macos")]
-                self.ns_menu_ptr,
-                #[cfg(target_os = "macos")]
-                h.menu_index,
-                &h.submenu,
-                p,
-                cfg,
+            let row_key = format!(
+                "{}|{:?}|{:?}|{}|{}",
+                provider_row_label(p),
+                health_of(p),
+                cfg.theme,
+                cfg.colorful_icons,
+                cfg.show_health_badge
             );
+            if row_key != h.last_row_key {
+                apply_submenu_row(
+                    #[cfg(target_os = "macos")]
+                    self.ns_menu_ptr,
+                    #[cfg(target_os = "macos")]
+                    h.menu_index,
+                    &h.submenu,
+                    p,
+                    cfg,
+                );
+                h.last_row_key = row_key;
+            }
 
+            let diag_head = p
+                .diagnosis
+                .as_ref()
+                .map(|d| d.headline.as_str())
+                .unwrap_or("");
             let digest = format!(
-                "{}|{:.1}|{:.1}|{}|{}",
+                "{}|{:.1}|{:.1}|{}|{}|{}|{:.2}|{:.0}",
                 p.active,
                 p.latest_end,
                 p.base_7d.unwrap_or(0.0),
                 p.burn30_tokens,
-                p.last_reqs.len()
+                p.last_reqs.len(),
+                diag_head,
+                p.ttft_med.unwrap_or(0.0),
+                p.cache_hit_pct.unwrap_or(0.0)
             );
             if digest != h.last_digest {
                 populate_provider_submenu(&h.submenu, p);
@@ -751,29 +763,30 @@ impl MenuHandles {
         });
 
         let ov = &snap.block_overview;
-        self.block_line
-            .set_text(if !cfg.show_5h_block || ov.total_tokens == 0 {
-                "5h block: no recent activity".to_string()
-            } else {
-                let reset = ov
-                    .min_resets_in_secs
-                    .map(|s| {
-                        let m = (s / 60.0).round() as u64;
-                        if m >= 60 {
-                            format!(" · resets {}h {:02}m", m / 60, m % 60)
-                        } else {
-                            format!(" · resets {m}m")
-                        }
-                    })
-                    .unwrap_or_default();
-                format!(
-                    "5h block: {} tok · ${:.2} (saved ${:.2} cache){}",
-                    fmt_tokens(ov.total_tokens),
-                    ov.total_cost_usd,
-                    ov.total_cache_saved_usd,
-                    reset
-                )
-            });
+        self.block_line.set_text(if !cfg.show_5h_block {
+            "5h block: hidden (enable in Settings)".to_string()
+        } else if ov.total_tokens == 0 {
+            "5h block: no recent activity".to_string()
+        } else {
+            let reset = ov
+                .min_resets_in_secs
+                .map(|s| {
+                    let m = (s / 60.0).round() as u64;
+                    if m >= 60 {
+                        format!(" · resets {}h {:02}m", m / 60, m % 60)
+                    } else {
+                        format!(" · resets {m}m")
+                    }
+                })
+                .unwrap_or_default();
+            format!(
+                "5h block: {} tok · ${:.2} (saved ${:.2} cache){}",
+                fmt_tokens(ov.total_tokens),
+                ov.total_cost_usd,
+                ov.total_cache_saved_usd,
+                reset
+            )
+        });
 
         self.refresh_item.set_text(if refreshing {
             "Refreshing Reports && 7d Baselines…"
@@ -806,8 +819,10 @@ fn apply_tray_state(
     #[cfg(not(target_os = "macos"))]
     {
         let _ = tray_icon.set_icon(Some(icon));
+        #[cfg(target_os = "linux")]
+        tray_icon.set_title(Some(snap.bar_title_for(cfg)));
     }
-    let _ = tray_icon.set_tooltip(Some(snap.tooltip()));
+    let _ = tray_icon.set_tooltip(Some(snap.tooltip_for(cfg)));
     handles.update(snap, cfg, refreshing);
 }
 
@@ -979,7 +994,7 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
                 } else if id == ID_OPEN_COMPARE {
                     std::thread::spawn(|| {
                         let cmp = report_dir().join("compare.html");
-                        if !cmp.exists() {
+                        if is_report_stale(&cmp) {
                             regenerate_reports();
                         }
                         let _ = open::that(&cmp);
@@ -988,7 +1003,7 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
                     let slug = slug.to_string();
                     std::thread::spawn(move || {
                         let p = report_dir().join(format!("{slug}.html"));
-                        if !p.exists() {
+                        if is_report_stale(&p) {
                             regenerate_reports();
                         }
                         let _ = open::that(&p);

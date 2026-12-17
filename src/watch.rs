@@ -86,7 +86,7 @@ fn render_tui(snap: &LiveSnapshot) -> String {
         out.push_str(&format!(
             "{:<24} {:>7} {:>7} {:>7} {:>9} {:>6} {:>6} {:>10}\n",
             label,
-            fmt_opt(p.last_tps.or(p.win5_tps), 1),
+            fmt_opt(p.win5_tps.or(p.last_tps), 1),
             fmt_opt(p.base_7d, 1),
             fmt_opt(p.win5_eff, 1),
             prompt,
@@ -143,12 +143,15 @@ pub fn run_watch(interval_secs: u64, waybar: bool, once: bool) {
             last_base = Instant::now();
         }
         let snap = collect_live_snapshot(&baselines);
-        if waybar {
-            let _ = writeln!(stdout, "{}", render_waybar_json(&snap));
+        let write_res = if waybar {
+            writeln!(stdout, "{}", render_waybar_json(&snap))
         } else {
-            let _ = write!(stdout, "{}", render_tui(&snap));
+            write!(stdout, "{}", render_tui(&snap))
+        };
+        if write_res.is_err() || stdout.flush().is_err() {
+            // Exit cleanly when consumer (e.g. Waybar) closes stdout pipe.
+            break;
         }
-        let _ = stdout.flush();
 
         if once {
             break;

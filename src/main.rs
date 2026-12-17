@@ -18,7 +18,7 @@ use autostart::AutostartAction;
 use clap::{Parser, Subcommand};
 use engine::{diagnose_window, rolling_7d_baselines};
 use model::ProviderId;
-use providers::{all_adapters, collect_provider};
+use providers::all_adapters;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -103,31 +103,41 @@ fn main() {
             let cutoff = now - (window_min as f64) * 60.0;
 
             println!("TokPulse Doctor — Local Agent Detection & Bottleneck Check\n");
+            let grouped = providers::collect_all_grouped(None);
             for adapter in all_adapters() {
                 let id = adapter.id();
+                let recs = grouped.get(&id).cloned().unwrap_or_default();
                 let root = adapter.default_root();
                 let exists = root.as_ref().map(|p| p.exists()).unwrap_or(false);
-                if !exists {
+                if !exists && recs.is_empty() {
                     println!("  [ ] {:22} (no logs found)", id.display_name());
                     continue;
                 }
-                let recs = collect_provider(id);
                 let baselines = rolling_7d_baselines(&recs);
                 let recent: Vec<_> = recs.iter().filter(|r| r.end >= cutoff).collect();
                 let base_str = baselines
                     .get("__default__")
                     .map(|b| format!("{b:.1} tok/s 7d base"))
                     .unwrap_or_else(|| "no baseline".into());
+                let routed_note = if !exists && !recs.is_empty() {
+                    " [routed]"
+                } else {
+                    ""
+                };
                 println!(
-                    "  [x] {:22} {:6} reqs  ({})",
+                    "  [x] {:22} {:6} reqs  ({}){}",
                     id.display_name(),
                     recs.len(),
-                    base_str
+                    base_str,
+                    routed_note
                 );
                 if let Some(diag) = diagnose_window(id, &recent, &baselines) {
                     println!("      {} {}", diag.badge, diag.headline);
                     println!("        {}", diag.detail);
                 }
+            }
+            if let Some(err) = db::last_db_error() {
+                println!("\n  [!] Warehouse warning: {err}");
             }
         }
         Commands::Summary => {
@@ -136,12 +146,15 @@ fn main() {
                 "Provider", "Reqs", "Med", "7d Base", "Eff", "Vis ch/s", "Prompt", "TTFT"
             );
             println!("{}", "-".repeat(86));
+            let grouped = providers::collect_all_grouped(None);
             for id in ProviderId::ALL {
-                let recs = collect_provider(id);
+                let Some(recs) = grouped.get(&id) else {
+                    continue;
+                };
                 if recs.is_empty() {
                     continue;
                 }
-                let payload = report::build_provider_payload(id, &recs);
+                let payload = report::build_provider_payload(id, recs);
                 let t = &payload["totals"];
                 let prompt = if let Some(p) = t["prompt_tps_med"].as_f64() {
                     format!("{:.1}k/s", p / 1000.0)
@@ -168,41 +181,13 @@ fn main() {
             }
         }
         Commands::Report { out_dir, open } => {
-            let dir = out_dir.unwrap_or_else(|| {
-                dirs::home_dir()
-                    .unwrap_or_else(|| PathBuf::from("."))
-                    .join(".tokpulse")
-                    .join("reports")
-            });
-            std::fs::create_dir_all(&dir).expect("failed to create report directory");
-            let mut payloads = Vec::new();
-            let mut nav = Vec::new();
-            for id in ProviderId::ALL {
-                let recs = collect_provider(id);
-                if recs.is_empty() {
-                    continue;
-                }
-                let payload = report::build_provider_payload(id, &recs);
-                nav.push(serde_json::json!({
-                    "slug": id.slug(),
-                    "name": id.display_name(),
-                    "accent": id.accent(),
-                }));
-                payloads.push((id, payload));
+            let dir = out_dir.unwrap_or_else(|| db::state_dir().join("reports"));
+            let written = report::regenerate_all_reports(&dir).expect("failed to generate reports");
+            for p in &written {
+                println!("wrote {}", p.display());
             }
-            let raw_payloads: Vec<_> = payloads.iter().map(|(_, p)| p.clone()).collect();
-            for (id, payload) in &payloads {
-                let html_path = dir.join(format!("{}.html", id.slug()));
-                report::write_provider_html(payload, &nav, &html_path)
-                    .expect("failed to write report");
-                println!("wrote {}", html_path.display());
-            }
-            let cmp_path = dir.join("compare.html");
-            report::write_compare_html(&raw_payloads, &cmp_path)
-                .expect("failed to write compare.html");
-            println!("wrote {}", cmp_path.display());
             if open {
-                let _ = open::that(&cmp_path);
+                let _ = open::that(dir.join("compare.html"));
             }
         }
         Commands::Tray { poll_secs } => {
@@ -263,15 +248,17 @@ fn main() {
             }
         }
         Commands::Daily { days } => {
+            let clamped = days.clamp(1, 3650);
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_secs_f64())
                 .unwrap_or(0.0);
+            let lookback_secs = (clamped as u64).saturating_mul(86_400);
             let cutoff =
-                SystemTime::now().checked_sub(std::time::Duration::from_secs(days as u64 * 86_400));
+                SystemTime::now().checked_sub(std::time::Duration::from_secs(lookback_secs));
             let recent = providers::collect_all_since(cutoff);
             db::upsert_records(&recent);
-            let rows = db::daily_summary(days, now);
+            let rows = db::daily_summary(clamped, now);
             println!(
                 "{:<12} {:>6} {:>9} {:>8} {:>9} {:>12}",
                 "Date", "Reqs", "Med TPS", "Cache%", "Cost", "Cache Saved"

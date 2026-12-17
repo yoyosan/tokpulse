@@ -222,9 +222,18 @@ pub fn build_provider_payload(id: ProviderId, allr: &[RequestRecord]) -> Value {
         None
     };
 
-    let scatter: Vec<Value> = recs
+    let mut long_recs: Vec<&RequestRecord> = recs
         .iter()
+        .copied()
         .filter(|r| r.output_tokens >= 500)
+        .collect();
+    long_recs.sort_by(|a, b| {
+        a.end
+            .partial_cmp(&b.end)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let scatter: Vec<Value> = long_recs
+        .into_iter()
         .rev()
         .take(4000)
         .map(|r| json!({ "t": r.end, "tps": (r.tps().unwrap_or(0.0) * 10.0).round() / 10.0, "o": r.output_tokens, "m": r.model, "ctx": r.prompt_tokens() }))
@@ -321,6 +330,22 @@ fn safe_json(v: &Value) -> String {
         .replace('&', "\\u0026")
 }
 
+fn atomic_write_private(out: &Path, content: &str) -> std::io::Result<()> {
+    if let Some(parent) = out.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = out.with_extension(format!("html.tmp.{}", std::process::id()));
+    std::fs::write(&tmp, content)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    std::fs::rename(&tmp, out).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
 pub fn write_provider_html(payload: &Value, nav: &[Value], out: &Path) -> std::io::Result<()> {
     let mut enriched = payload.clone();
     if let Some(obj) = enriched.as_object_mut() {
@@ -329,18 +354,66 @@ pub fn write_provider_html(payload: &Value, nav: &[Value], out: &Path) -> std::i
     let html = REPORT_TMPL
         .replace("/*__DATA__*/null", &safe_json(&enriched))
         .replace("/*__ECHARTS__*/", ECHARTS_JS);
-    std::fs::write(out, html)
+    atomic_write_private(out, &html)
 }
 
 pub fn write_compare_html(providers: &[Value], out: &Path) -> std::io::Result<()> {
+    // Strip unused per-request scatter arrays from compare.html to keep it fast and slim.
+    let slim: Vec<Value> = providers
+        .iter()
+        .map(|p| {
+            let mut c = p.clone();
+            if let Some(obj) = c.as_object_mut() {
+                obj.remove("scatter");
+                obj.remove("heat");
+                obj.remove("ctx");
+                obj.remove("olen");
+            }
+            c
+        })
+        .collect();
     let data = json!({
         "generated": ZonedDateTime::now().strftime("%Y-%m-%d %H:%M").to_string(),
-        "providers": providers,
+        "providers": slim,
     });
     let html = COMPARE_TMPL
         .replace("/*__DATA__*/null", &safe_json(&data))
         .replace("/*__ECHARTS__*/", ECHARTS_JS);
-    std::fs::write(out, html)
+    atomic_write_private(out, &html)
+}
+
+/// Shared single-pass report generator used by both CLI (`tokpulse report`) and tray.
+pub fn regenerate_all_reports(dir: &Path) -> std::io::Result<Vec<std::path::PathBuf>> {
+    std::fs::create_dir_all(dir)?;
+    let grouped = crate::providers::collect_all_grouped(None);
+    let mut payloads = Vec::new();
+    let mut nav = Vec::new();
+    for id in ProviderId::ALL {
+        let Some(recs) = grouped.get(&id) else {
+            continue;
+        };
+        if recs.is_empty() {
+            continue;
+        }
+        let payload = build_provider_payload(id, recs);
+        nav.push(json!({
+            "slug": id.slug(),
+            "name": id.display_name(),
+            "accent": id.accent(),
+        }));
+        payloads.push((id, payload));
+    }
+    let raw_payloads: Vec<Value> = payloads.iter().map(|(_, p)| p.clone()).collect();
+    let mut written = Vec::new();
+    for (id, payload) in &payloads {
+        let html_path = dir.join(format!("{}.html", id.slug()));
+        write_provider_html(payload, &nav, &html_path)?;
+        written.push(html_path);
+    }
+    let cmp_path = dir.join("compare.html");
+    write_compare_html(&raw_payloads, &cmp_path)?;
+    written.push(cmp_path);
+    Ok(written)
 }
 
 #[cfg(test)]
@@ -361,6 +434,7 @@ mod tests {
             text_chars: out * 3,
             model: "claude-opus-5-5".to_string(),
             session_id: sess.to_string(),
+            request_id: format!("rep:{:.3}", start),
             project: "demo".to_string(),
             is_subagent: false,
             tool_exec_sec: 0.0,

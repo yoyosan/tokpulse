@@ -106,23 +106,25 @@ function mountChart(id, buildOpt) {
   const inst = echarts.init(el, null, { renderer: 'canvas' });
   const render = () => {
     const t = theme();
+    const userOpt = buildOpt(t);
+    const baseTip = {
+      backgroundColor: t.card,
+      borderColor: t.line,
+      borderWidth: 1,
+      textStyle: { color: t.ink, fontSize: 12 },
+      extraCssText: 'box-shadow: 0 8px 24px rgba(0,0,0,.16); border-radius: 8px;',
+    };
     inst.setOption({
       animationDuration: 350,
       textStyle: { fontFamily: t.font, color: t.muted },
-      tooltip: {
-        backgroundColor: t.card,
-        borderColor: t.line,
-        borderWidth: 1,
-        textStyle: { color: t.ink, fontSize: 12 },
-        extraCssText: 'box-shadow: 0 8px 24px rgba(0,0,0,.16); border-radius: 8px;',
-      },
       toolbox: {
         right: 4, top: 0,
         iconStyle: { borderColor: t.muted },
         emphasis: { iconStyle: { borderColor: t.ink } },
         feature: { saveAsImage: { title: 'Save PNG', pixelRatio: 2, backgroundColor: t.card } },
       },
-      ...buildOpt(t),
+      ...userOpt,
+      tooltip: { ...baseTip, ...(userOpt.tooltip || {}) },
     }, true);
   };
   render();
@@ -239,7 +241,16 @@ mountChart('c_prompt', t => ({
   tooltip: {
     trigger: 'axis',
     axisPointer: { type: 'cross', label: { backgroundColor: t.ink, color: t.bg } },
-    valueFormatter: (v, i) => v == null ? '–' : (v > 50 ? big(v) + '/s' : fmt(v, 2) + 's'),
+    formatter: items => {
+      if (!items || !items.length) return '';
+      const lines = [`<b>${esc(items[0].axisValueLabel)}</b>`];
+      items.forEach(it => {
+        if (it.value == null) return;
+        const val = it.seriesIndex === 0 ? `${big(it.value)}/s` : `${fmt(it.value, 2)}s`;
+        lines.push(`${it.marker}${esc(it.seriesName)}: <b>${val}</b>`);
+      });
+      return lines.join('<br>');
+    },
   },
   legend: { top: 0, left: 0, right: 36, itemWidth: 10, itemHeight: 10, textStyle: { color: t.muted, fontSize: 11.5 } },
   grid: { left: 56, right: 52, top: 56, bottom: 32 },

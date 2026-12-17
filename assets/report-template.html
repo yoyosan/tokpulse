@@ -161,23 +161,25 @@ function mountChart(id, buildOpt) {
   const inst = echarts.init(el, null, { renderer: 'canvas' });
   const render = () => {
     const t = theme();
+    const userOpt = buildOpt(t);
+    const baseTip = {
+      backgroundColor: t.card,
+      borderColor: t.line,
+      borderWidth: 1,
+      textStyle: { color: t.ink, fontSize: 12 },
+      extraCssText: 'box-shadow: 0 8px 24px rgba(0,0,0,.16); border-radius: 8px;',
+    };
     inst.setOption({
       animationDuration: 350,
       textStyle: { fontFamily: t.font, color: t.muted },
-      tooltip: {
-        backgroundColor: t.card,
-        borderColor: t.line,
-        borderWidth: 1,
-        textStyle: { color: t.ink, fontSize: 12 },
-        extraCssText: 'box-shadow: 0 8px 24px rgba(0,0,0,.16); border-radius: 8px;',
-      },
       toolbox: {
         right: 4, top: 0,
         iconStyle: { borderColor: t.muted },
         emphasis: { iconStyle: { borderColor: t.ink } },
         feature: { saveAsImage: { title: 'Save PNG', pixelRatio: 2, backgroundColor: t.card } },
       },
-      ...buildOpt(t),
+      ...userOpt,
+      tooltip: { ...baseTip, ...(userOpt.tooltip || {}) },
     }, true);
   };
   render();
@@ -507,8 +509,9 @@ const rng = r => r.hi >= 1e8 ? `${big(r.lo)}+` : `${big(r.lo)}–${big(r.hi)}`;
 mountBucket('ctx', D.ctx, rng);
 mountBucket('olen', D.olen, rng);
 
-// 8. Cost per day
-const cum = []; D.daily.forEach(d => cum.push(Number(((cum.length ? cum[cum.length - 1] : 0) + d.cost).toFixed(2))));
+// 8. Cost per day (keep full floating-point precision until display formatting)
+let cumAcc = 0;
+const cum = D.daily.map(d => { cumAcc += (d.cost || 0); return cumAcc; });
 mountChart('cost', t => ({
   tooltip: {
     trigger: 'axis',

@@ -124,12 +124,16 @@ impl LiveSnapshot {
     }
 
     pub fn tooltip(&self) -> String {
+        self.tooltip_for(&TokPulseConfig::default())
+    }
+
+    pub fn tooltip_for(&self, cfg: &TokPulseConfig) -> String {
         let mut lines = Vec::new();
         if let Some(st) = self.active_state() {
             lines.push(format!(
                 "TokPulse — {} ({})",
                 st.id.display_name(),
-                self.bar_title()
+                self.bar_title_for(cfg)
             ));
             if let Some(diag) = &st.diagnosis {
                 lines.push(format!("{} {}", diag.badge, diag.headline));
@@ -173,13 +177,18 @@ pub fn compute_all_baselines() -> HashMap<ProviderId, HashMap<String, f64>> {
         .map(|d| d.as_secs_f64())
         .unwrap_or(0.0);
 
-    // Sync last 7 days of local agent logs into SQLite warehouse (idempotent, fast)
+    // Fast path: use persistent SQLite warehouse if already populated.
+    let from_db = db::baselines_from_db(now);
+    if !from_db.is_empty() {
+        return from_db;
+    }
+
+    // Cold start: sync last 7 days of local agent logs into SQLite warehouse once.
     let cutoff = SystemTime::now().checked_sub(Duration::from_secs(7 * 86_400));
     let recent_all = collect_all_since(cutoff);
     db::upsert_records(&recent_all);
 
     let mut from_db = db::baselines_from_db(now);
-    // Fallback for any provider with <5 recent reqs in DB
     for id in ProviderId::ALL {
         if let std::collections::hash_map::Entry::Vacant(e) = from_db.entry(id) {
             let p_recs: Vec<RequestRecord> = recent_all
