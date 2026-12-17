@@ -16,7 +16,7 @@
       --pill-bg: #eef2ff;
     }
     @media (prefers-color-scheme: dark) {
-      :root {
+      :root:not([data-theme="light"]) {
         --bg: #0f1116;
         --card: #1b1d23;
         --border: rgba(255, 255, 255, 0.12);
@@ -26,6 +26,16 @@
         --accent-fg: #ffffff;
         --pill-bg: rgba(59, 130, 246, 0.16);
       }
+    }
+    :root[data-theme="dark"] {
+      --bg: #0f1116;
+      --card: #1b1d23;
+      --border: rgba(255, 255, 255, 0.12);
+      --fg: #f3f4f6;
+      --muted: #a8b0be;
+      --accent: #3b82f6;
+      --accent-fg: #ffffff;
+      --pill-bg: rgba(59, 130, 246, 0.16);
     }
     * { box-sizing: border-box; }
     body {
@@ -142,6 +152,17 @@
       <div class="section-title">Appearance &amp; Icons</div>
       <div class="row">
         <div>
+          <div class="label">Theme</div>
+          <div class="desc">Follow OS appearance or force Light / Dark contrast palette</div>
+        </div>
+        <div class="seg">
+          <button id="theme-system" onclick="setVal('theme', 'system')">System</button>
+          <button id="theme-light" onclick="setVal('theme', 'light')">Light</button>
+          <button id="theme-dark" onclick="setVal('theme', 'dark')">Dark</button>
+        </div>
+      </div>
+      <div class="row">
+        <div>
           <div class="label">Icon Style</div>
           <div class="desc">Applies to both the menu bar and all dropdown provider icons</div>
         </div>
@@ -212,6 +233,15 @@
     }
 
     function syncUI() {
+      const th = cfg.theme || 'system';
+      if (th === 'system') {
+        document.documentElement.removeAttribute('data-theme');
+      } else {
+        document.documentElement.setAttribute('data-theme', th);
+      }
+      for (const t of ['system', 'light', 'dark']) {
+        document.getElementById('theme-' + t).classList.toggle('active', th === t);
+      }
       document.getElementById('icon-color').classList.toggle('active', !!cfg.colorful_icons);
       document.getElementById('icon-mono').classList.toggle('active', !cfg.colorful_icons);
       document.getElementById('chk-health').checked = !!cfg.show_health_badge;

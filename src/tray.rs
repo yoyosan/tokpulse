@@ -1,4 +1,4 @@
-use crate::config::{load_config, TokPulseConfig};
+use crate::config::{load_config, ThemeMode, TokPulseConfig};
 use crate::live::{
     collect_live_snapshot, compute_all_baselines, fmt_tokens, LiveSnapshot, ProviderLiveState,
 };
@@ -107,44 +107,71 @@ fn draw_brand_glyph(
     size: usize,
     provider: Option<ProviderId>,
     health: Option<HealthLevel>,
-    colorful: bool,
-    show_health: bool,
+    cfg: &TokPulseConfig,
 ) {
+    let dark_palette = matches!(cfg.theme, ThemeMode::Dark);
     for ly in 0..size {
         for lx in 0..size {
             let nx = (lx as f32 + 0.5) / (size as f32) * 2.0 - 1.0;
             let ny = (ly as f32 + 0.5) / (size as f32) * 2.0 - 1.0;
             let t = ((nx + ny) * 0.25 + 0.5).clamp(0.0, 1.0);
 
-            let (mut r, mut g, mut b): (u8, u8, u8) = if !colorful {
-                if cfg!(target_os = "macos") {
-                    (0, 0, 0)
+            let (mut r, mut g, mut b): (u8, u8, u8) = if !cfg.colorful_icons {
+                if dark_palette {
+                    (235, 238, 244)
                 } else {
-                    (230, 234, 240)
+                    (0, 0, 0)
                 }
-            } else {
+            } else if dark_palette {
+                // Lifted high-contrast palette for Dark menu bars
                 match provider {
-                    Some(ProviderId::Claude) => (212, 102, 62), // High-contrast Anthropic terracotta
+                    Some(ProviderId::Claude) => (240, 140, 104),
                     Some(ProviderId::Gemini) => (
-                        lerp_u8(52, 160, t), // Vibrant blue -> purple sparkle
-                        lerp_u8(120, 82, t),
-                        lerp_u8(242, 244, t),
+                        lerp_u8(96, 192, t),
+                        lerp_u8(165, 132, t),
+                        lerp_u8(250, 252, t),
                     ),
-                    Some(ProviderId::Codex) => (12, 166, 114), // Crisp emerald
+                    Some(ProviderId::Codex) => (52, 211, 153),
                     Some(ProviderId::Kimi) => (
-                        lerp_u8(37, 56, t), // Cobalt -> sky
-                        lerp_u8(99, 178, t),
-                        lerp_u8(235, 246, t),
+                        lerp_u8(96, 56, t),
+                        lerp_u8(165, 189, t),
+                        lerp_u8(250, 248, t),
                     ),
                     Some(ProviderId::ZCode) => (
-                        lerp_u8(88, 152, t), // Indigo -> violet
-                        lerp_u8(92, 82, t),
-                        lerp_u8(236, 244, t),
+                        lerp_u8(129, 192, t),
+                        lerp_u8(140, 132, t),
+                        lerp_u8(248, 252, t),
                     ),
                     None => (
-                        lerp_u8(14, 16, t), // Deep sky -> emerald pulse
-                        lerp_u8(165, 185, t),
-                        lerp_u8(233, 129, t),
+                        lerp_u8(56, 52, t),
+                        lerp_u8(189, 211, t),
+                        lerp_u8(248, 153, t),
+                    ),
+                }
+            } else {
+                // Balanced WCAG-verified palette for Light & System menu bars
+                match provider {
+                    Some(ProviderId::Claude) => (208, 96, 56),
+                    Some(ProviderId::Gemini) => (
+                        lerp_u8(46, 152, t),
+                        lerp_u8(112, 74, t),
+                        lerp_u8(238, 240, t),
+                    ),
+                    Some(ProviderId::Codex) => (10, 158, 108),
+                    Some(ProviderId::Kimi) => (
+                        lerp_u8(37, 46, t),
+                        lerp_u8(99, 168, t),
+                        lerp_u8(235, 242, t),
+                    ),
+                    Some(ProviderId::ZCode) => (
+                        lerp_u8(82, 146, t),
+                        lerp_u8(86, 76, t),
+                        lerp_u8(232, 240, t),
+                    ),
+                    None => (
+                        lerp_u8(12, 14, t),
+                        lerp_u8(154, 174, t),
+                        lerp_u8(224, 122, t),
                     ),
                 }
             };
@@ -196,7 +223,7 @@ fn draw_brand_glyph(
             };
 
             // Composite crisp health status badge in bottom-right corner
-            if show_health {
+            if cfg.show_health_badge {
                 if let Some(hl) = health {
                     let dx = nx - 0.60;
                     let dy = ny - 0.60;
@@ -239,17 +266,7 @@ fn render_menu_icon(
     // 36x36 is exact 2x Retina for muda's 18x18pt menu icon slot on macOS
     const N: usize = 36;
     let mut rgba = vec![0u8; N * N * 4];
-    draw_brand_glyph(
-        &mut rgba,
-        N,
-        0,
-        0,
-        N,
-        Some(provider),
-        health,
-        cfg.colorful_icons,
-        cfg.show_health_badge,
-    );
+    draw_brand_glyph(&mut rgba, N, 0, 0, N, Some(provider), health, cfg);
     MenuIcon::from_rgba(rgba, N as u32, N as u32).expect("valid 36x36 menu icon")
 }
 
@@ -269,8 +286,7 @@ fn render_tray_icon(snap: &LiveSnapshot, cfg: &TokPulseConfig) -> TrayIconImg {
             H,
             Some(active[0].id),
             health_of(active[0]),
-            cfg.colorful_icons,
-            cfg.show_health_badge,
+            cfg,
         );
         draw_brand_glyph(
             &mut rgba,
@@ -280,8 +296,7 @@ fn render_tray_icon(snap: &LiveSnapshot, cfg: &TokPulseConfig) -> TrayIconImg {
             H,
             Some(active[1].id),
             health_of(active[1]),
-            cfg.colorful_icons,
-            cfg.show_health_badge,
+            cfg,
         );
         return TrayIconImg::from_rgba(rgba, W as u32, H as u32).expect("valid 68x32 dual icon");
     }
@@ -293,17 +308,7 @@ fn render_tray_icon(snap: &LiveSnapshot, cfg: &TokPulseConfig) -> TrayIconImg {
     } else {
         (None, None)
     };
-    draw_brand_glyph(
-        &mut rgba,
-        N,
-        0,
-        0,
-        N,
-        prov,
-        hl,
-        cfg.colorful_icons,
-        cfg.show_health_badge,
-    );
+    draw_brand_glyph(&mut rgba, N, 0, 0, N, prov, hl, cfg);
     TrayIconImg::from_rgba(rgba, N as u32, N as u32).expect("valid 32x32 tray icon")
 }
 

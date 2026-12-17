@@ -13,8 +13,19 @@ pub enum BarFormat {
     OutEff,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeMode {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TokPulseConfig {
+    #[serde(default)]
+    pub theme: ThemeMode,
     #[serde(default = "default_true")]
     pub colorful_icons: bool,
     #[serde(default = "default_true")]
@@ -38,6 +49,7 @@ fn default_poll_secs() -> u64 {
 impl Default for TokPulseConfig {
     fn default() -> Self {
         Self {
+            theme: ThemeMode::System,
             colorful_icons: true,
             show_health_badge: true,
             multi_model_bar: true,
