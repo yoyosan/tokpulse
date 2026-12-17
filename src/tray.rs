@@ -364,190 +364,260 @@ fn provider_row_label(p: &ProviderLiveState) -> String {
     }
 }
 
-fn build_menu(snap: &LiveSnapshot, refreshing: bool, cfg: &TokPulseConfig) -> Menu {
-    let menu = Menu::new();
+struct ProviderMenuHandles {
+    id: ProviderId,
+    submenu: Submenu,
+    diag: MenuItem,
+    meta: MenuItem,
+    burn: MenuItem,
+    tools: MenuItem,
+    reqs: [MenuItem; 5],
+}
 
-    // 1. Top Bottleneck Diagnosis verdict (prioritize most severe active provider)
-    let active = snap.active_providers();
-    if let Some(st) = active
-        .iter()
-        .find(|p| matches!(health_of(p), Some(HealthLevel::Slow)))
-        .or_else(|| {
-            active
-                .iter()
-                .find(|p| matches!(health_of(p), Some(HealthLevel::Queue | HealthLevel::Tools)))
-        })
-        .or_else(|| active.first())
-    {
-        if let Some(diag) = &st.diagnosis {
-            let h = MenuItem::new(format!("{} {}", diag.badge, diag.headline), false, None);
-            let d = MenuItem::new(format!("     {}", diag.detail), false, None);
-            let _ = menu.append(&h);
-            let _ = menu.append(&d);
-        } else {
-            let h = MenuItem::new(format!("{} active", st.id.display_name()), false, None);
-            let _ = menu.append(&h);
-        }
-    } else {
-        let h = MenuItem::new("All agents idle (last 5m)", false, None);
-        let _ = menu.append(&h);
-    }
+struct MenuHandles {
+    verdict_headline: MenuItem,
+    verdict_detail: MenuItem,
+    providers: Vec<ProviderMenuHandles>,
+    total_burn: MenuItem,
+    refresh_item: MenuItem,
+}
 
-    let _ = menu.append(&PredefinedMenuItem::separator());
+impl MenuHandles {
+    fn build(snap: &LiveSnapshot, cfg: &TokPulseConfig) -> (Menu, Self) {
+        let menu = Menu::new();
 
-    // 2. Grouped Provider Submenus with native fixed-width RGBA icons + health badges
-    for p in &snap.providers {
-        let sub = Submenu::new(provider_row_label(p), true);
-        let icon = render_menu_icon(p.id, health_of(p), cfg);
-        sub.set_icon(Some(icon));
+        let verdict_headline = MenuItem::new("All agents idle (last 5m)", false, None);
+        let verdict_detail = MenuItem::new("     Waiting for activity…", false, None);
+        let _ = menu.append(&verdict_headline);
+        let _ = menu.append(&verdict_detail);
+        let _ = menu.append(&PredefinedMenuItem::separator());
 
-        if let Some(diag) = &p.diagnosis {
-            let _ = sub.append(&MenuItem::new(
-                format!("{} {}", diag.badge, diag.headline),
-                false,
+        let mut providers = Vec::with_capacity(ProviderId::ALL.len());
+        for p in &snap.providers {
+            let submenu = Submenu::new(provider_row_label(p), true);
+            submenu.set_icon(Some(render_menu_icon(p.id, health_of(p), cfg)));
+
+            let diag = MenuItem::new("Idle", false, None);
+            let meta = MenuItem::new("5m: —", false, None);
+            let burn = MenuItem::new("30m burn: 0 tok", false, None);
+            let tools = MenuItem::new("Slowest tools (5m): none", false, None);
+            let _ = submenu.append(&diag);
+            let _ = submenu.append(&meta);
+            let _ = submenu.append(&burn);
+            let _ = submenu.append(&tools);
+
+            let _ = submenu.append(&PredefinedMenuItem::separator());
+            let _ = submenu.append(&MenuItem::new("Recent requests:", false, None));
+            let reqs = std::array::from_fn(|_| {
+                let item = MenuItem::new("—", false, None);
+                let _ = submenu.append(&item);
+                item
+            });
+
+            let _ = submenu.append(&PredefinedMenuItem::separator());
+            let open_id = MenuId::new(format!("open_report:{}", p.id.slug()));
+            let _ = submenu.append(&MenuItem::with_id(
+                open_id,
+                format!("Open {} HTML Report…", p.id.display_name()),
+                true,
                 None,
             ));
+
+            let _ = menu.append(&submenu);
+            providers.push(ProviderMenuHandles {
+                id: p.id,
+                submenu,
+                diag,
+                meta,
+                burn,
+                tools,
+                reqs,
+            });
         }
 
-        let mut meta = Vec::new();
-        if let Some(tt) = p.ttft_med {
-            meta.push(format!("TTFT {tt:.2}s"));
-        }
-        if let Some(ch) = p.cache_hit_pct {
-            meta.push(format!("cache {ch:.0}%"));
-        }
-        if p.latest_ctx_tokens > 0 {
-            let pct = (p.latest_ctx_tokens as f64 / p.latest_ctx_limit.max(1) as f64) * 100.0;
-            meta.push(format!(
-                "ctx {} / {} ({:.0}%)",
-                fmt_tokens(p.latest_ctx_tokens),
-                fmt_tokens(p.latest_ctx_limit),
-                pct
-            ));
-        }
-        if p.active_sessions > 1 {
-            meta.push(format!("{} sessions", p.active_sessions));
-        }
-        if !meta.is_empty() {
-            let _ = sub.append(&MenuItem::new(meta.join(" · "), false, None));
-        }
+        let _ = menu.append(&PredefinedMenuItem::separator());
+        let total_burn = MenuItem::new("30m total burn: 0 tok", false, None);
+        let _ = menu.append(&total_burn);
 
-        if p.burn30_tokens > 0 {
-            let _ = sub.append(&MenuItem::new(
-                format!(
-                    "30m burn: {} tok (~${:.2})",
-                    fmt_tokens(p.burn30_tokens),
-                    p.burn30_usd
-                ),
-                false,
-                None,
-            ));
-        }
+        let _ = menu.append(&PredefinedMenuItem::separator());
+        let _ = menu.append(&MenuItem::with_id(
+            MenuId::new(ID_OPEN_COMPARE),
+            "Open All-Providers Comparison…",
+            true,
+            None,
+        ));
+        let refresh_item = MenuItem::with_id(
+            MenuId::new(ID_REFRESH_ALL),
+            "Refresh Reports && 7d Baselines",
+            true,
+            None,
+        );
+        let _ = menu.append(&refresh_item);
 
-        if !p.slowest_tools.is_empty() {
-            let tools_str: Vec<String> = p
-                .slowest_tools
-                .iter()
-                .map(|(n, s)| format!("{n} {s:.1}s"))
-                .collect();
-            let _ = sub.append(&MenuItem::new(
-                format!("Slowest tools (5m): {}", tools_str.join(" · ")),
-                false,
-                None,
-            ));
-        }
-
-        if !p.last_reqs.is_empty() {
-            let _ = sub.append(&PredefinedMenuItem::separator());
-            let _ = sub.append(&MenuItem::new("Recent requests:", false, None));
-            for r in &p.last_reqs {
-                let spd = r
-                    .tps
-                    .map(|v| format!("{v:.0} t/s"))
-                    .unwrap_or_else(|| "–".into());
-                let tt = r
-                    .ttft
-                    .map(|v| format!(" · ttft {v:.1}s"))
-                    .unwrap_or_default();
-                let gap = if r.tool_sec + r.harness_sec >= 0.5 {
-                    format!(" · +{:.1}s tool", r.tool_sec + r.harness_sec)
-                } else {
-                    String::new()
-                };
-                let _ = sub.append(&MenuItem::new(
-                    format!(
-                        "{}  {}  {}  {} tok{}{}",
-                        r.time_str, r.model_short, spd, r.output_tokens, tt, gap
-                    ),
-                    false,
-                    None,
-                ));
-            }
-        }
-
-        let _ = sub.append(&PredefinedMenuItem::separator());
-        let open_id = MenuId::new(format!("open_report:{}", p.id.slug()));
-        let _ = sub.append(&MenuItem::with_id(
-            open_id,
-            format!("Open {} HTML Report…", p.id.display_name()),
+        let _ = menu.append(&PredefinedMenuItem::separator());
+        let _ = menu.append(&MenuItem::with_id(
+            MenuId::new(ID_OPEN_SETTINGS),
+            "Settings…",
+            true,
+            None,
+        ));
+        let _ = menu.append(&MenuItem::with_id(
+            MenuId::new(ID_QUIT),
+            "Quit TokPulse",
             true,
             None,
         ));
 
-        let _ = menu.append(&sub);
+        let handles = Self {
+            verdict_headline,
+            verdict_detail,
+            providers,
+            total_burn,
+            refresh_item,
+        };
+        handles.update(snap, cfg, false);
+        (menu, handles)
     }
 
-    // 3. Total 30-min Burn
-    let _ = menu.append(&PredefinedMenuItem::separator());
-    let burn_line = if snap.total_burn30_tokens > 0 {
-        format!(
-            "30m total burn: {} tok (~${:.2})",
-            fmt_tokens(snap.total_burn30_tokens),
-            snap.total_burn30_usd
-        )
-    } else {
-        "30m total burn: 0 tok".to_string()
-    };
-    let _ = menu.append(&MenuItem::new(burn_line, false, None));
+    /// Mutates every menu item & icon in place so an open menu NEVER gets dismissed on refresh.
+    fn update(&self, snap: &LiveSnapshot, cfg: &TokPulseConfig, refreshing: bool) {
+        let active = snap.active_providers();
+        if let Some(st) = active
+            .iter()
+            .find(|p| matches!(health_of(p), Some(HealthLevel::Slow)))
+            .or_else(|| {
+                active
+                    .iter()
+                    .find(|p| matches!(health_of(p), Some(HealthLevel::Queue | HealthLevel::Tools)))
+            })
+            .or_else(|| active.first())
+        {
+            if let Some(diag) = &st.diagnosis {
+                self.verdict_headline
+                    .set_text(format!("{} {}", diag.badge, diag.headline));
+                self.verdict_detail
+                    .set_text(format!("     {}", diag.detail));
+            } else {
+                self.verdict_headline
+                    .set_text(format!("{} active", st.id.display_name()));
+                self.verdict_detail.set_text("     Collecting metrics…");
+            }
+        } else {
+            self.verdict_headline.set_text("All agents idle (last 5m)");
+            self.verdict_detail
+                .set_text("     No requests in the last 5 minutes");
+        }
 
-    // 4. Clean Actions (all customization lives in Settings…)
-    let _ = menu.append(&PredefinedMenuItem::separator());
-    let _ = menu.append(&MenuItem::with_id(
-        MenuId::new(ID_OPEN_COMPARE),
-        "Open All-Providers Comparison…",
-        true,
-        None,
-    ));
-    let refresh_label = if refreshing {
-        "Refreshing Reports && 7d Baselines…"
-    } else {
-        "Refresh Reports && 7d Baselines"
-    };
-    let _ = menu.append(&MenuItem::with_id(
-        MenuId::new(ID_REFRESH_ALL),
-        refresh_label,
-        !refreshing,
-        None,
-    ));
-    let _ = menu.append(&PredefinedMenuItem::separator());
-    let _ = menu.append(&MenuItem::with_id(
-        MenuId::new(ID_OPEN_SETTINGS),
-        "Settings…",
-        true,
-        None,
-    ));
-    let _ = menu.append(&MenuItem::with_id(
-        MenuId::new(ID_QUIT),
-        "Quit TokPulse",
-        true,
-        None,
-    ));
+        for h in &self.providers {
+            let Some(p) = snap.providers.iter().find(|x| x.id == h.id) else {
+                continue;
+            };
+            h.submenu.set_text(provider_row_label(p));
+            h.submenu
+                .set_icon(Some(render_menu_icon(p.id, health_of(p), cfg)));
 
-    menu
+            if let Some(diag) = &p.diagnosis {
+                h.diag.set_text(format!("{} {}", diag.badge, diag.headline));
+            } else if let Some(b) = p.base_7d {
+                h.diag
+                    .set_text(format!("Idle · 7-day baseline: {b:.0} tok/s"));
+            } else {
+                h.diag.set_text("Idle · no recent activity");
+            }
+
+            let mut meta = Vec::new();
+            if let Some(tt) = p.ttft_med {
+                meta.push(format!("TTFT {tt:.2}s"));
+            }
+            if let Some(ch) = p.cache_hit_pct {
+                meta.push(format!("cache {ch:.0}%"));
+            }
+            if p.latest_ctx_tokens > 0 {
+                let pct = (p.latest_ctx_tokens as f64 / p.latest_ctx_limit.max(1) as f64) * 100.0;
+                meta.push(format!(
+                    "ctx {} / {} ({:.0}%)",
+                    fmt_tokens(p.latest_ctx_tokens),
+                    fmt_tokens(p.latest_ctx_limit),
+                    pct
+                ));
+            }
+            if p.active_sessions > 1 {
+                meta.push(format!("{} sessions", p.active_sessions));
+            }
+            h.meta.set_text(if meta.is_empty() {
+                "5m: —".to_string()
+            } else {
+                meta.join(" · ")
+            });
+
+            h.burn.set_text(if p.burn30_tokens > 0 {
+                format!(
+                    "30m burn: {} tok (~${:.2})",
+                    fmt_tokens(p.burn30_tokens),
+                    p.burn30_usd
+                )
+            } else {
+                "30m burn: 0 tok".to_string()
+            });
+
+            h.tools.set_text(if p.slowest_tools.is_empty() {
+                "Slowest tools (5m): none".to_string()
+            } else {
+                let tools_str: Vec<String> = p
+                    .slowest_tools
+                    .iter()
+                    .map(|(n, s)| format!("{n} {s:.1}s"))
+                    .collect();
+                format!("Slowest tools (5m): {}", tools_str.join(" · "))
+            });
+
+            for (idx, item) in h.reqs.iter().enumerate() {
+                if let Some(r) = p.last_reqs.get(idx) {
+                    let spd = r
+                        .tps
+                        .map(|v| format!("{v:.0} t/s"))
+                        .unwrap_or_else(|| "–".into());
+                    let tt = r
+                        .ttft
+                        .map(|v| format!(" · ttft {v:.1}s"))
+                        .unwrap_or_default();
+                    let gap = if r.tool_sec + r.harness_sec >= 0.5 {
+                        format!(" · +{:.1}s tool", r.tool_sec + r.harness_sec)
+                    } else {
+                        String::new()
+                    };
+                    item.set_text(format!(
+                        "{}  {}  {}  {} tok{}{}",
+                        r.time_str, r.model_short, spd, r.output_tokens, tt, gap
+                    ));
+                } else {
+                    item.set_text("—");
+                }
+            }
+        }
+
+        self.total_burn.set_text(if snap.total_burn30_tokens > 0 {
+            format!(
+                "30m total burn: {} tok (~${:.2})",
+                fmt_tokens(snap.total_burn30_tokens),
+                snap.total_burn30_usd
+            )
+        } else {
+            "30m total burn: 0 tok".to_string()
+        });
+
+        self.refresh_item.set_text(if refreshing {
+            "Refreshing Reports && 7d Baselines…"
+        } else {
+            "Refresh Reports && 7d Baselines"
+        });
+        self.refresh_item.set_enabled(!refreshing);
+    }
 }
 
 fn apply_tray_state(
     tray_icon: &TrayIcon,
+    handles: &MenuHandles,
     snap: &LiveSnapshot,
     cfg: &TokPulseConfig,
     refreshing: bool,
@@ -563,8 +633,7 @@ fn apply_tray_state(
         tray_icon.set_title(Some(snap.bar_title_for(cfg)));
     }
     let _ = tray_icon.set_tooltip(Some(snap.tooltip()));
-    let menu = build_menu(snap, refreshing, cfg);
-    tray_icon.set_menu(Some(Box::new(menu)));
+    handles.update(snap, cfg, refreshing);
 }
 
 pub fn run_tray(poll_secs_override: Option<u64>) {
@@ -599,7 +668,7 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
         collect_live_snapshot(&b)
     };
 
-    let initial_menu = build_menu(&initial_snap, false, &initial_cfg);
+    let (initial_menu, menu_handles) = MenuHandles::build(&initial_snap, &initial_cfg);
     let icon = render_tray_icon(&initial_snap, &initial_cfg);
 
     #[allow(unused_mut)]
@@ -661,13 +730,20 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
 
         match event {
             Event::UserEvent(UserEvent::Snapshot(snap)) => {
-                apply_tray_state(&tray_icon, &snap, &cfg, refreshing.load(Ordering::Relaxed));
+                apply_tray_state(
+                    &tray_icon,
+                    &menu_handles,
+                    &snap,
+                    &cfg,
+                    refreshing.load(Ordering::Relaxed),
+                );
                 latest_snap = snap;
             }
             Event::UserEvent(UserEvent::ConfigChanged(next_cfg)) => {
                 cfg = next_cfg;
                 apply_tray_state(
                     &tray_icon,
+                    &menu_handles,
                     &latest_snap,
                     &cfg,
                     refreshing.load(Ordering::Relaxed),
@@ -707,7 +783,7 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
                         let _ = open::that(&p);
                     });
                 } else if id == ID_REFRESH_ALL && !refreshing.swap(true, Ordering::Relaxed) {
-                    apply_tray_state(&tray_icon, &latest_snap, &cfg, true);
+                    apply_tray_state(&tray_icon, &menu_handles, &latest_snap, &cfg, true);
                     let b_arc = Arc::clone(&baselines);
                     let r_arc = Arc::clone(&refreshing);
                     let p_clone = proxy.clone();
