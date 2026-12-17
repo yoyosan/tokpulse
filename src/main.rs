@@ -2,6 +2,8 @@ mod autostart;
 mod config;
 mod engine;
 mod live;
+#[cfg(target_os = "macos")]
+mod macos_menu;
 mod model;
 mod providers;
 mod report;

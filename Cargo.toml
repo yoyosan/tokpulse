@@ -21,6 +21,13 @@ tao = "0.38"
 tray-icon = "0.28"
 walkdir = "2"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSAttributedString", "NSImage", "NSMenu", "NSMenuItem", "NSTextAttachment"] }
+objc2-core-foundation = "0.3"
+objc2-foundation = { version = "0.3", features = ["NSAttributedString", "NSData", "NSGeometry", "NSString"] }
+png = "0.18"
+
 [profile.release]
 lto = true
 codegen-units = 1
@@ -28,7 +35,7 @@ strip = true
 opt-level = "s"
 
 [lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "deny"
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }

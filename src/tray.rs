@@ -16,9 +16,9 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder};
 #[cfg(target_os = "macos")]
 use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
 use tray_icon::menu::accelerator::{Accelerator, Code, Modifiers};
-use tray_icon::menu::{
-    Icon as MenuIcon, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
-};
+#[cfg(not(target_os = "macos"))]
+use tray_icon::menu::Icon as MenuIcon;
+use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon as TrayIconImg, TrayIcon, TrayIconBuilder};
 
 #[derive(Debug)]
@@ -258,12 +258,24 @@ fn draw_brand_glyph(
     }
 }
 
+#[cfg(target_os = "macos")]
+fn render_menu_rgba(
+    provider: ProviderId,
+    health: Option<HealthLevel>,
+    cfg: &TokPulseConfig,
+) -> (Vec<u8>, u32, u32) {
+    const N: usize = 36;
+    let mut rgba = vec![0u8; N * N * 4];
+    draw_brand_glyph(&mut rgba, N, 0, 0, N, Some(provider), health, cfg);
+    (rgba, N as u32, N as u32)
+}
+
+#[cfg(not(target_os = "macos"))]
 fn render_menu_icon(
     provider: ProviderId,
     health: Option<HealthLevel>,
     cfg: &TokPulseConfig,
 ) -> MenuIcon {
-    // 36x36 is exact 2x Retina for muda's 18x18pt menu icon slot on macOS
     const N: usize = 36;
     let mut rgba = vec![0u8; N * N * 4];
     draw_brand_glyph(&mut rgba, N, 0, 0, N, Some(provider), health, cfg);
@@ -494,11 +506,15 @@ fn populate_provider_submenu(sub: &Submenu, p: &ProviderLiveState) {
 
 struct ProviderMenuHandles {
     id: ProviderId,
+    #[cfg(target_os = "macos")]
+    menu_index: isize,
     submenu: Submenu,
     last_digest: String,
 }
 
 struct MenuHandles {
+    #[cfg(target_os = "macos")]
+    ns_menu_ptr: *mut std::ffi::c_void,
     verdict_headline: MenuItem,
     verdict_detail: MenuItem,
     providers: Vec<ProviderMenuHandles>,
@@ -506,20 +522,34 @@ struct MenuHandles {
     refresh_item: MenuItem,
 }
 
-fn apply_submenu_icon(sub: &Submenu, p: &ProviderLiveState, cfg: &TokPulseConfig) {
+fn apply_submenu_row(
+    #[cfg(target_os = "macos")] ns_menu_ptr: *mut std::ffi::c_void,
+    #[cfg(target_os = "macos")] menu_index: isize,
+    sub: &Submenu,
+    p: &ProviderLiveState,
+    cfg: &TokPulseConfig,
+) {
+    let label = provider_row_label(p);
     let health = health_of(p);
-    let icon = render_menu_icon(p.id, health, cfg);
     #[cfg(target_os = "macos")]
     {
+        sub.set_text(&label);
+        let (rgba, w, h) = render_menu_rgba(p.id, health, cfg);
         let use_template = !cfg.colorful_icons && !(cfg.show_health_badge && health.is_some());
-        if use_template {
-            sub.set_icon_templated(Some(icon));
-        } else {
-            sub.set_icon(Some(icon));
-        }
+        crate::macos_menu::set_submenu_inline_icon_title(
+            ns_menu_ptr,
+            menu_index,
+            &rgba,
+            w,
+            h,
+            use_template,
+            &label,
+        );
     }
     #[cfg(not(target_os = "macos"))]
     {
+        sub.set_text(&label);
+        let icon = render_menu_icon(p.id, health, cfg);
         sub.set_icon(Some(icon));
     }
 }
@@ -536,13 +566,15 @@ impl MenuHandles {
         let _ = menu.append(&PredefinedMenuItem::separator());
 
         let mut providers = Vec::with_capacity(ProviderId::ALL.len());
-        for p in &snap.providers {
+        for (idx, p) in snap.providers.iter().enumerate() {
+            let _ = idx;
             let submenu = Submenu::new(provider_row_label(p), true);
-            apply_submenu_icon(&submenu, p, cfg);
             populate_provider_submenu(&submenu, p);
             let _ = menu.append(&submenu);
             providers.push(ProviderMenuHandles {
                 id: p.id,
+                #[cfg(target_os = "macos")]
+                menu_index: 3 + idx as isize,
                 submenu,
                 last_digest: String::new(),
             });
@@ -581,7 +613,15 @@ impl MenuHandles {
             Some(Accelerator::new(m, Code::KeyQ)),
         ));
 
+        #[cfg(target_os = "macos")]
+        let ns_menu_ptr = {
+            use tray_icon::menu::ContextMenu;
+            menu.ns_menu()
+        };
+
         let mut handles = Self {
+            #[cfg(target_os = "macos")]
+            ns_menu_ptr,
             verdict_headline,
             verdict_detail,
             providers,
@@ -626,8 +666,15 @@ impl MenuHandles {
             let Some(p) = snap.providers.iter().find(|x| x.id == h.id) else {
                 continue;
             };
-            h.submenu.set_text(provider_row_label(p));
-            apply_submenu_icon(&h.submenu, p, cfg);
+            apply_submenu_row(
+                #[cfg(target_os = "macos")]
+                self.ns_menu_ptr,
+                #[cfg(target_os = "macos")]
+                h.menu_index,
+                &h.submenu,
+                p,
+                cfg,
+            );
 
             let digest = format!(
                 "{}|{:.1}|{:.1}|{}|{}",
