@@ -29,7 +29,11 @@ KPI summary cards, daily per-model output TPS with 10th–90th percentile bands 
 
 ## Quick Start
 
-### 1. Build from Source
+### 1. Download Pre-Built Binary (Recommended)
+
+Grab the latest archive for **macOS (Apple Silicon / Intel)**, **Linux (`x86_64`)**, or **Windows (`x86_64`)** from [GitHub Releases](https://github.com/yoyosan/tokpulse/releases/latest), extract `tokpulse`, and move it onto your `PATH`.
+
+### 2. Or Build from Source
 
 > **Linux prerequisite:** install GTK / AppIndicator headers before building:
 > ```bash
@@ -44,7 +48,7 @@ cargo build --release
 
 The single ~3 MB binary is at `./target/release/tokpulse`.
 
-### 2. Commands
+### 3. Commands
 
 ```bash
 # Run the native system tray / menu bar daemon
