@@ -906,31 +906,59 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
     let mut latest_snap = initial_snap;
     let mut cfg = initial_cfg;
     let mut alerts = AlertManager::default();
+    let mut pending_ui_update = false;
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
 
+        #[cfg(target_os = "macos")]
+        let menu_open = crate::macos_menu::is_menu_tracking();
+        #[cfg(not(target_os = "macos"))]
+        let menu_open = false;
+
         match event {
             Event::UserEvent(UserEvent::Snapshot(snap)) => {
                 alerts.check_and_notify(&snap, &cfg);
-                apply_tray_state(
-                    &tray_icon,
-                    &mut menu_handles,
-                    &snap,
-                    &cfg,
-                    refreshing.load(Ordering::Relaxed),
-                );
                 latest_snap = snap;
+                if menu_open {
+                    pending_ui_update = true;
+                } else {
+                    apply_tray_state(
+                        &tray_icon,
+                        &mut menu_handles,
+                        &latest_snap,
+                        &cfg,
+                        refreshing.load(Ordering::Relaxed),
+                    );
+                    pending_ui_update = false;
+                }
             }
             Event::UserEvent(UserEvent::ConfigChanged(next_cfg)) => {
                 cfg = next_cfg;
-                apply_tray_state(
-                    &tray_icon,
-                    &mut menu_handles,
-                    &latest_snap,
-                    &cfg,
-                    refreshing.load(Ordering::Relaxed),
-                );
+                if menu_open {
+                    pending_ui_update = true;
+                } else {
+                    apply_tray_state(
+                        &tray_icon,
+                        &mut menu_handles,
+                        &latest_snap,
+                        &cfg,
+                        refreshing.load(Ordering::Relaxed),
+                    );
+                    pending_ui_update = false;
+                }
+            }
+            Event::MainEventsCleared => {
+                if pending_ui_update && !menu_open {
+                    apply_tray_state(
+                        &tray_icon,
+                        &mut menu_handles,
+                        &latest_snap,
+                        &cfg,
+                        refreshing.load(Ordering::Relaxed),
+                    );
+                    pending_ui_update = false;
+                }
             }
             Event::UserEvent(UserEvent::MenuAction(id)) => {
                 if id == ID_QUIT {

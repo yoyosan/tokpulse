@@ -4,7 +4,9 @@
 use objc2::AllocAnyThread;
 use objc2_app_kit::{NSAttributedStringAttachmentConveniences, NSImage, NSMenu, NSTextAttachment};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::{NSAttributedString, NSData, NSMutableAttributedString, NSString};
+use objc2_foundation::{
+    NSAttributedString, NSData, NSMutableAttributedString, NSRunLoop, NSString,
+};
 use std::ffi::c_void;
 use std::io::Cursor;
 
@@ -70,4 +72,16 @@ pub fn set_submenu_inline_icon_title(
         item.setImage(None);
         item.setAttributedTitle(Some(&combined));
     }
+}
+
+/// Returns `true` while AppKit is actively tracking an open `NSMenu` / submenu
+/// (`NSEventTrackingRunLoopMode`). Mutating `NSStatusItem` or `NSMenu` items while
+/// tracking cancels menu tracking on macOS and forcibly closes the dropdown.
+pub fn is_menu_tracking() -> bool {
+    let run_loop = NSRunLoop::currentRunLoop();
+    let Some(mode) = run_loop.currentMode() else {
+        return false;
+    };
+    let s = mode.to_string();
+    s != "kCFRunLoopDefaultMode" && s != "NSDefaultRunLoopMode"
 }
