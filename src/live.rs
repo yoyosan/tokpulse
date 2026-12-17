@@ -307,7 +307,10 @@ pub fn collect_live_snapshot(
             };
 
             let (latest_ctx_tokens, latest_ctx_limit) = if let Some(last) = recs.last() {
-                (last.prompt_tokens(), id.context_window(&last.model))
+                (
+                    last.prompt_tokens(),
+                    id.effective_context_window(&last.model, last.prompt_tokens()),
+                )
             } else {
                 (0, id.context_window(""))
             };

@@ -21,7 +21,6 @@ impl AlertManager {
             let Some(diag) = &p.diagnosis else { continue };
             let should_send = match diag.category {
                 "model_slow" => cfg.notify_model_slow,
-                "compaction_soon" => cfg.notify_compaction,
                 "cache_miss_prefill" => cfg.notify_cache_bust,
                 _ => false,
             };

@@ -287,13 +287,6 @@
       </div>
       <div class="row">
         <div>
-          <div class="label">🟠 Context Compaction Warning</div>
-          <div class="desc">Notify when an active session crosses 80% context window fill</div>
-        </div>
-        <input type="checkbox" id="chk-n-comp" onchange="setVal('notify_compaction', this.checked)" />
-      </div>
-      <div class="row">
-        <div>
           <div class="label">🟠 KV-Cache Bust Alert</div>
           <div class="desc">Notify if cache hit drops &lt;55% on large (&gt;15k) prompts</div>
         </div>
@@ -358,7 +351,6 @@
       document.getElementById('chk-multi').checked = !!cfg.multi_model_bar;
       document.getElementById('chk-block').checked = !!cfg.show_5h_block;
       document.getElementById('chk-n-slow').checked = !!cfg.notify_model_slow;
-      document.getElementById('chk-n-comp').checked = !!cfg.notify_compaction;
       document.getElementById('chk-n-cache').checked = !!cfg.notify_cache_bust;
       for (const k of ['clean_tps', 'out_prompt', 'out_eff']) {
         document.getElementById('fmt-' + k).classList.toggle('active', cfg.bar_format === k);

@@ -37,8 +37,6 @@ pub struct TokPulseConfig {
     pub show_5h_block: bool,
     #[serde(default = "default_true")]
     pub notify_model_slow: bool,
-    #[serde(default = "default_true")]
-    pub notify_compaction: bool,
     #[serde(default)]
     pub notify_cache_bust: bool,
     #[serde(default)]
@@ -76,7 +74,6 @@ impl Default for TokPulseConfig {
             multi_model_bar: true,
             show_5h_block: true,
             notify_model_slow: true,
-            notify_compaction: true,
             notify_cache_bust: false,
             bar_format: BarFormat::CleanTps,
             poll_secs: 3,

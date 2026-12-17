@@ -217,9 +217,6 @@ pub fn diagnose_window(
     let think_share =
         window.iter().map(|r| r.thinking_tokens).sum::<u64>() as f64 / tok.max(1) as f64;
     let non_model_share = (tool_sec + harness_sec) / act;
-    let ctx_lim = provider.effective_context_window(&latest.model, latest.prompt_tokens());
-    let ctx_fill = latest.prompt_tokens() as f64 / ctx_lim as f64;
-    let compaction_floor = (ctx_lim * 3 / 4).min(150_000);
     let tools = slowest_tools(window);
 
     let sess_suffix = if n_sess > 1 {
@@ -235,21 +232,7 @@ pub fn diagnose_window(
         sess_suffix
     );
 
-    // 1. Context compaction warning (relative to effective model window, works for 128k DeepSeek too)
-    if ctx_fill >= 0.80 && latest.prompt_tokens() >= compaction_floor {
-        return Some(Diagnosis {
-            badge: "🟠",
-            category: "compaction_soon",
-            headline: format!(
-                "Context {:.0}k / {:.0}k ({:.0}%) — compaction soon",
-                latest.prompt_tokens() as f64 / 1e3,
-                ctx_lim as f64 / 1e3,
-                ctx_fill * 100.0
-            ),
-            detail,
-        });
-    }
-    // 2. Check TTFT-driven causes (cache miss & provider queue) BEFORE model_slow so
+    // 1. Check TTFT-driven causes (cache miss & provider queue) BEFORE model_slow so
     //    queue/prefill lag is not masked as "Model slow".
     if let (Some(tt), Some(ch)) = (ttft_med, cache_hit) {
         if tt >= 4.0 && ch < 0.55 && (prompt_tot / window.len() as u64) >= 15_000 {
@@ -405,19 +388,9 @@ mod tests {
     }
 
     #[test]
-    fn diagnoses_compaction_cache_bust_queue_thinking_and_healthy() {
+    fn diagnoses_cache_bust_queue_thinking_and_healthy() {
         let mut base = HashMap::new();
         base.insert("claude-opus-5-5".to_string(), 100.0);
-
-        // Compaction soon (>=80% of 200k)
-        let mut comp = mk_req(0.0, 5.0, 500, 0.0, &[]);
-        comp.cache_read_tokens = 175_000;
-        assert_eq!(
-            diagnose_window(ProviderId::Claude, &[&comp], &base)
-                .unwrap()
-                .category,
-            "compaction_soon"
-        );
 
         // Cache-miss prefill (TTFT >= 4s, cache < 55%, prompt >= 15k)
         let mut bust = mk_req(0.0, 10.0, 800, 0.0, &[]);
@@ -488,17 +461,6 @@ mod tests {
         base.insert("claude-haiku-5".to_string(), 100.0);
         let d = diagnose_window(ProviderId::Claude, &[&slow_large, &fast_small], &base).unwrap();
         assert_eq!(d.category, "healthy");
-    }
-
-    #[test]
-    fn deepseek_128k_compaction_triggers_at_80_pct() {
-        let mut r = mk_req(0.0, 5.0, 500, 0.0, &[]);
-        r.provider = ProviderId::DeepSeek;
-        r.model = "deepseek-chat".to_string();
-        r.input_tokens = 110_000;
-        r.cache_read_tokens = 0;
-        let d = diagnose_window(ProviderId::DeepSeek, &[&r], &HashMap::new()).unwrap();
-        assert_eq!(d.category, "compaction_soon");
     }
 
     #[test]

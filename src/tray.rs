@@ -54,7 +54,7 @@ fn health_of(p: &ProviderLiveState) -> Option<HealthLevel> {
     Some(match cat {
         "model_slow" => HealthLevel::Slow,
         "tools_harness" => HealthLevel::Tools,
-        "cache_miss_prefill" | "provider_queue" | "compaction_soon" => HealthLevel::Queue,
+        "cache_miss_prefill" | "provider_queue" => HealthLevel::Queue,
         "thinking_heavy" => HealthLevel::Thinking,
         _ => HealthLevel::Healthy,
     })

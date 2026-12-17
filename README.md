@@ -115,12 +115,12 @@ tokpulse watch --waybar --once
   - **Built-in Settings UI (`⌘,` / `Ctrl+,`)** over a loopback-only `127.0.0.1` CSPRNG session token: **Tracked Providers** toggles (defaults to **Claude Code, Gemini, and Codex / ChatGPT**; toggle any of the 7 providers on/off live), **System / Light / Dark** theme, **Colorful / Monochrome** icons, **Health Badge**, **Menu Bar Format**, **Multi-Model Bar**, **5-Hour Rolling Block**, **Smart OS Notifications**, **SQLite Warehouse (Export CSV / Vacuum)**, and **Custom Pricing (`pricing.toml`)**.
 - **4-Way Bottleneck Diagnosis** — compares each model's live median speed against **that exact model's rolling 7-day baseline** (never mixing models):
   - `🔴 Model slow` — output TPS dropped >35% below that model's 7-day baseline
-  - `🟠 Cache-miss prefill / Provider queue / Compaction soon` — high TTFT with low KV-cache hit, server queue lag, or ≥80% context fill
+  - `🟠 Cache-miss prefill / Provider queue` — high TTFT with low KV-cache hit or server queue lag
   - `🟡 Tools / harness bound` — ≥35% of active time spent in local tools or harness hooks, naming the exact slowest tool (`Bash`, `run_command`, `mcp__*`, etc.)
   - `🟣 Thinking-heavy` — ≥50% hidden reasoning tokens reducing visible output speed
   - `🟢 Healthy` — model, prefill, and harness all within normal range
 - **Persistent Local SQLite Warehouse (`~/.tokpulse/history.db`)** — preserves long-term metadata-only history even after coding agents purge 30-day JSONL logs, powers instant 7-day baselines, and tracks **5-hour rolling blocks** + **KV-cache dollar savings**.
-- **Smart OS Notifications** — opt-in, rate-limited (15m cooldown) native alerts on macOS, Linux, and Windows when a model is throttled, context compaction is imminent, or a KV-cache bust hits.
+- **Smart OS Notifications** — opt-in, rate-limited (15m cooldown) native alerts on macOS, Linux, and Windows when a model is throttled or a KV-cache bust hits.
 
 ---
 
@@ -159,7 +159,7 @@ When a coding session feels slow, TokPulse splits your time into three buckets:
 ### 5. Traffic-Light Health Dots
 - `🟢` **Healthy** — Model, prompt reading, and tools are all running normally.
 - `🟡` **Tools / harness bound** — The AI is fast; your local commands or harness hooks are taking most of the time.
-- `🟠` **Slow start or Context almost full** — High TTFT (server queue or cache miss) or context ≥80% full.
+- `🟠` **Slow start** — High TTFT caused by server queue lag or a KV-cache miss.
 - `🔴` **Model slow** — The AI is >35% slower than its own 7-day average.
 - `🟣` **Thinking-heavy** — Over half the AI's tokens are hidden internal reasoning rather than visible output.
 
@@ -174,7 +174,7 @@ When a coding session feels slow, TokPulse splits your time into three buckets:
 | `⌘,` / `Ctrl+,` | Open live Settings UI |
 | `⌘Q` / `Ctrl+Q` | Quit TokPulse |
 
-- **Preferences:** `~/.tokpulse/config.json` (`0600` permissions) — `enabled_providers` (defaults to `["claude", "gemini", "codex"]`), `theme` (`system`/`light`/`dark`), `colorful_icons`, `show_health_badge`, `multi_model_bar`, `show_5h_block`, `bar_format` (`clean_tps`/`out_prompt`/`out_eff`), `notify_model_slow`, `notify_compaction`, `notify_cache_bust`, `poll_secs`.
+- **Preferences:** `~/.tokpulse/config.json` (`0600` permissions) — `enabled_providers` (defaults to `["claude", "gemini", "codex"]`), `theme` (`system`/`light`/`dark`), `colorful_icons`, `show_health_badge`, `multi_model_bar`, `show_5h_block`, `bar_format` (`clean_tps`/`out_prompt`/`out_eff`), `notify_model_slow`, `notify_cache_bust`, `poll_secs`.
 - **Custom Pricing:** `~/.tokpulse/pricing.toml` (`0600` permissions) — override any model's rates or add `$0` local Ollama / vLLM models:
   ```toml
   # "model-pattern" = [input_per_1m, output_per_1m, cache_write_per_1m, cache_read_per_1m]
