@@ -52,10 +52,16 @@ th { color: var(--muted); font-weight: 500; }
 .heat { display: grid; grid-template-columns: 34px repeat(24, 1fr); gap: 2px; font-size: 10.5px; }
 .heat div { text-align: center; padding: 6px 0; border-radius: 3px; color: var(--ink); }
 .heat .lbl { color: var(--muted); background: none; }
+.rnav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 18px; padding: 8px 10px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.rnav a { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 7px; font-size: 12.5px; font-weight: 500; text-decoration: none; color: var(--muted); transition: background 120ms ease, color 120ms ease; }
+.rnav a:hover { background: var(--line); color: var(--ink); }
+.rnav a.active { background: var(--ink); color: var(--bg); }
+.rnav .ndot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
 </style>
 </head>
 <body>
 <main>
+  <nav class="rnav" id="rnav"></nav>
   <h1 id="title">Throughput History</h1>
   <p class="sub" id="sub"></p>
   <div class="kpis" id="kpis"></div>
@@ -116,6 +122,12 @@ const M = D.meta || {};
 if (M.accent) document.documentElement.style.setProperty('--s1', M.accent);
 document.title = (M.title || 'Throughput History');
 document.getElementById('title').textContent = M.title || 'Throughput History';
+
+const NAV = D.nav || [];
+const escNav = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+document.getElementById('rnav').innerHTML =
+  `<a href="compare.html">⚡ All Providers</a>`
+  + NAV.map(n => `<a href="${escNav(n.slug)}.html" class="${n.slug === M.provider ? 'active' : ''}"><span class="ndot" style="background:${escNav(n.accent||'#888')}"></span>${escNav(n.name)}</a>`).join('');
 
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const series = ['--s1','--s2','--s3','--s4','--s5','--s6'].map(css);

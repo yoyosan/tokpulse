@@ -82,18 +82,27 @@ fn regenerate_reports() -> PathBuf {
     let dir = report_dir();
     let _ = std::fs::create_dir_all(&dir);
     let mut payloads = Vec::new();
+    let mut nav = Vec::new();
     for id in ProviderId::ALL {
         let recs = collect_provider(id);
         if recs.is_empty() {
             continue;
         }
         let payload = report::build_provider_payload(id, &recs);
+        nav.push(serde_json::json!({
+            "slug": id.slug(),
+            "name": id.display_name(),
+            "accent": id.accent(),
+        }));
+        payloads.push((id, payload));
+    }
+    let raw_payloads: Vec<_> = payloads.iter().map(|(_, p)| p.clone()).collect();
+    for (id, payload) in &payloads {
         let html_path = dir.join(format!("{}.html", id.slug()));
-        let _ = report::write_provider_html(&payload, &html_path);
-        payloads.push(payload);
+        let _ = report::write_provider_html(payload, &nav, &html_path);
     }
     let cmp = dir.join("compare.html");
-    let _ = report::write_compare_html(&payloads, &cmp);
+    let _ = report::write_compare_html(&raw_payloads, &cmp);
     dir
 }
 

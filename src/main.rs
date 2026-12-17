@@ -176,19 +176,30 @@ fn main() {
             });
             std::fs::create_dir_all(&dir).expect("failed to create report directory");
             let mut payloads = Vec::new();
+            let mut nav = Vec::new();
             for id in ProviderId::ALL {
                 let recs = collect_provider(id);
                 if recs.is_empty() {
                     continue;
                 }
                 let payload = report::build_provider_payload(id, &recs);
+                nav.push(serde_json::json!({
+                    "slug": id.slug(),
+                    "name": id.display_name(),
+                    "accent": id.accent(),
+                }));
+                payloads.push((id, payload));
+            }
+            let raw_payloads: Vec<_> = payloads.iter().map(|(_, p)| p.clone()).collect();
+            for (id, payload) in &payloads {
                 let html_path = dir.join(format!("{}.html", id.slug()));
-                report::write_provider_html(&payload, &html_path).expect("failed to write report");
+                report::write_provider_html(payload, &nav, &html_path)
+                    .expect("failed to write report");
                 println!("wrote {}", html_path.display());
-                payloads.push(payload);
             }
             let cmp_path = dir.join("compare.html");
-            report::write_compare_html(&payloads, &cmp_path).expect("failed to write compare.html");
+            report::write_compare_html(&raw_payloads, &cmp_path)
+                .expect("failed to write compare.html");
             println!("wrote {}", cmp_path.display());
             if open {
                 let _ = open::that(&cmp_path);

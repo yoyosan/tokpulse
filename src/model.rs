@@ -316,6 +316,21 @@ impl RequestRecord {
             None
         }
     }
+
+    /// Pure output decode speed excluding TTFT / prompt-processing time.
+    pub fn decode_tps(&self) -> Option<f64> {
+        let tt = self.ttft()?;
+        let dec_sec = self.dur() - tt;
+        if dec_sec < 0.2 || self.output_tokens < 20 {
+            return None;
+        }
+        let v = self.output_tokens as f64 / dec_sec;
+        if v <= 800.0 {
+            Some(v)
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]

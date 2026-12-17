@@ -34,10 +34,18 @@ th:first-child, td:first-child { text-align: left; }
 th { color: var(--muted); font-weight: 500; }
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
 .scroll { overflow-x: auto; }
+.rnav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 18px; padding: 8px 10px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.rnav a { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 7px; font-size: 12.5px; font-weight: 500; text-decoration: none; color: var(--muted); transition: background 120ms ease, color 120ms ease; }
+.rnav a:hover { background: var(--line); color: var(--ink); }
+.rnav a.active { background: var(--ink); color: var(--bg); }
+.rnav .ndot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.plink { color: inherit; text-decoration: none; font-weight: 500; }
+.plink:hover { text-decoration: underline; }
 </style>
 </head>
 <body>
 <main>
+  <nav class="rnav" id="rnav"></nav>
   <h1>All-Providers AI Throughput &amp; Prompt Processing</h1>
   <p class="sub" id="sub"></p>
   <div class="grid">
@@ -82,13 +90,18 @@ Chart.defaults.plugins.legend.labels.boxWidth = 10;
 
 document.getElementById('sub').textContent = `${P.length} providers · generated ${D.generated}`;
 
+document.getElementById('rnav').innerHTML =
+  `<a href="compare.html" class="active">⚡ All Providers</a>`
+  + P.map(p => `<a href="${esc(p.meta.provider)}.html"><span class="ndot" style="background:${esc(p.meta.accent||'#888')}"></span>${esc(p.meta.name)}</a>`).join('');
+
 document.getElementById('t_prov').innerHTML =
-  `<thead><tr><th>Provider</th><th>Reqs</th><th>Med tok/s</th><th>7d Base</th><th>Long ≥500</th><th>Effective</th><th>Visible ch/s</th><th>Prompt Read</th><th>TTFT</th><th>Cache Hit</th><th>Model %</th><th>Total Tokens</th><th>API Cost</th></tr></thead><tbody>`
+  `<thead><tr><th>Provider</th><th>Reqs</th><th>Med tok/s</th><th>7d Base</th><th>Long ≥500</th><th>Pure Decode</th><th>Effective</th><th>Visible ch/s</th><th>Prompt Read</th><th>TTFT</th><th>Cache Hit</th><th>Model %</th><th>Total Tokens</th><th>API Cost</th></tr></thead><tbody>`
   + P.map(p => {
     const t = p.totals, m = p.meta;
     const pRead = t.prompt_tps_med != null ? `${big(t.prompt_tps_med)}/s` : (t.prompt_rate_med != null ? `≥${big(t.prompt_rate_med)}/s` : '–');
-    return `<tr><td><span class="dot" style="background:${esc(m.accent||'#888')}"></span>${esc(m.name)}</td>`
+    return `<tr><td><a class="plink" href="${esc(m.provider)}.html"><span class="dot" style="background:${esc(m.accent||'#888')}"></span>${esc(m.name)}</a></td>`
       + `<td>${fmt(t.n)}</td><td><b>${fmt(t.med,1)}</b></td><td>${fmt(t.med_7d,1)}</td><td>${fmt(t.med_long,1)}</td>`
+      + `<td>${t.decode_med != null ? fmt(t.decode_med,1) : '–'}</td>`
       + `<td>${fmt(t.eff,1)}</td><td>${t.vis_cps != null ? fmt(t.vis_cps,0) : '–'}</td><td>${pRead}</td><td>${t.ttft_med != null ? fmt(t.ttft_med,2)+'s' : '–'}</td>`
       + `<td>${fmt(t.cache_hit*100,1)}%</td><td>${fmt(t.model_share*100,0)}%</td>`
       + `<td>${big(t.tok_total)}</td><td>$${fmt(t.cost,2)}</td></tr>`;

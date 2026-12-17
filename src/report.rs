@@ -1,4 +1,4 @@
-use crate::engine::{percentile, rolling_7d_baselines};
+use crate::engine::{percentile, rolling_7d_baselines, wall_effective};
 use crate::model::{ProviderId, RequestRecord};
 use jiff::{tz::TimeZone, Timestamp, ZonedDateTime};
 use serde_json::{json, Value};
@@ -48,10 +48,11 @@ pub fn build_provider_payload(id: ProviderId, allr: &[RequestRecord]) -> Value {
         .map(|(day, rs)| {
             let ars = alldays.get(day).map(|v| v.as_slice()).unwrap_or(&[]);
             let tps_v: Vec<f64> = rs.iter().filter_map(|r| r.tps()).collect();
+            let dec_v: Vec<f64> = rs.iter().filter_map(|r| r.decode_tps()).collect();
             let ttft_v: Vec<f64> = ars.iter().filter_map(|r| r.ttft()).collect();
             let ptps_v: Vec<f64> = ars.iter().filter_map(|r| r.prompt_tps()).collect();
             let prate_v: Vec<f64> = ars.iter().filter_map(|r| r.prompt_rate()).collect();
-            let act: f64 = ars.iter().map(|r| r.active_sec()).sum();
+            let (eff_day, _) = wall_effective(ars);
             let out_ars: u64 = ars.iter().map(|r| r.output_tokens).sum();
             let prompt_ars: u64 = ars.iter().map(|r| r.prompt_tokens()).sum();
             let mut by_model = serde_json::Map::new();
@@ -74,7 +75,7 @@ pub fn build_provider_payload(id: ProviderId, allr: &[RequestRecord]) -> Value {
                 "med": percentile(&tps_v, 0.5),
                 "p10": percentile(&tps_v, 0.1),
                 "p90": percentile(&tps_v, 0.9),
-                "decode_med": Value::Null,
+                "decode_med": percentile(&dec_v, 0.5),
                 "ttft": percentile(&ttft_v, 0.5),
                 "ttft_p90": percentile(&ttft_v, 0.9),
                 "prompt_tps": percentile(&ptps_v, 0.5),
@@ -83,7 +84,7 @@ pub fn build_provider_payload(id: ProviderId, allr: &[RequestRecord]) -> Value {
                 "text": ars.iter().map(|r| r.text_chars).sum::<u64>() as f64 / 4.0 / out_ars.max(1) as f64,
                 "cache_hit": ars.iter().map(|r| r.cache_read_tokens).sum::<u64>() as f64 / prompt_ars.max(1) as f64,
                 "ctx_med": percentile(&ars.iter().map(|r| r.prompt_tokens() as f64).collect::<Vec<_>>(), 0.5),
-                "eff": if act > 0.0 { Some(out_ars as f64 / act) } else { None },
+                "eff": eff_day,
                 "model_min": ars.iter().map(|r| r.dur()).sum::<f64>() / 60.0,
                 "tool_min": ars.iter().map(|r| r.total_gap()).sum::<f64>() / 60.0,
                 "cost": ars.iter().map(|r| r.cost_usd()).sum::<f64>(),
@@ -127,8 +128,9 @@ pub fn build_provider_payload(id: ProviderId, allr: &[RequestRecord]) -> Value {
             let tps_v: Vec<f64> = rs.iter().filter_map(|r| r.tps()).collect();
             let ptps_v: Vec<f64> = rs.iter().filter_map(|r| r.prompt_tps()).collect();
             let ttft_v: Vec<f64> = rs.iter().filter_map(|r| r.ttft()).collect();
-            let act: f64 = rs.iter().map(|r| r.active_sec()).sum();
-            let out_s: u64 = rs.iter().map(|r| r.output_tokens).sum();
+            let all_m: Vec<&RequestRecord> = allr.iter().filter(|r| &r.model == m).collect();
+            let (eff_m, _) = wall_effective(&all_m);
+            let out_s: u64 = all_m.iter().map(|r| r.output_tokens).sum();
             let tx_rs: Vec<&RequestRecord> = rs
                 .iter()
                 .copied()
@@ -152,13 +154,14 @@ pub fn build_provider_payload(id: ProviderId, allr: &[RequestRecord]) -> Value {
                 "ttft": percentile(&ttft_v, 0.5),
                 "vis_cps": vis_cps,
                 "out": out_s,
-                "eff": if act > 0.0 { Some(out_s as f64 / act) } else { None },
-                "cost": rs.iter().map(|r| r.cost_usd()).sum::<f64>(),
+                "eff": eff_m,
+                "cost": all_m.iter().map(|r| r.cost_usd()).sum::<f64>(),
             }))
         })
         .collect();
 
     let all_tps: Vec<f64> = recs.iter().filter_map(|r| r.tps()).collect();
+    let all_dec: Vec<f64> = recs.iter().filter_map(|r| r.decode_tps()).collect();
     let long_tps: Vec<f64> = recs
         .iter()
         .filter(|r| r.output_tokens >= 500)
@@ -169,9 +172,42 @@ pub fn build_provider_payload(id: ProviderId, allr: &[RequestRecord]) -> Value {
     let prefill: Vec<f64> = valid.iter().filter_map(|r| r.prefill_tps()).collect();
     let prate: Vec<f64> = valid.iter().filter_map(|r| r.prompt_rate()).collect();
     let act_all: f64 = valid.iter().map(|r| r.active_sec()).sum();
-    let out_valid: u64 = valid.iter().map(|r| r.output_tokens).sum();
+    let (eff_all, _) = wall_effective(&valid);
     let prompt_all: u64 = allr.iter().map(|r| r.prompt_tokens()).sum();
     let out_all: u64 = allr.iter().map(|r| r.output_tokens).sum();
+    let latest_end = allr.iter().map(|r| r.end).fold(0.0_f64, f64::max);
+    let cut7 = latest_end - 7.0 * 86_400.0;
+    let cost7: f64 = allr
+        .iter()
+        .filter(|r| r.end >= cut7)
+        .map(|r| r.cost_usd())
+        .sum();
+    let cache_saved_all: f64 = allr.iter().map(|r| r.cache_saved_usd()).sum();
+
+    let ctx_buckets = build_buckets(
+        &recs,
+        &[
+            (0, 20_000),
+            (20_000, 50_000),
+            (50_000, 100_000),
+            (100_000, 200_000),
+            (200_000, 500_000),
+            (500_000, 1_000_000_000),
+        ],
+        |r| r.prompt_tokens(),
+    );
+    let olen_buckets = build_buckets(
+        &recs,
+        &[
+            (20, 100),
+            (100, 300),
+            (300, 500),
+            (500, 1_000),
+            (1_000, 2_000),
+            (2_000, 1_000_000_000),
+        ],
+        |r| r.output_tokens,
+    );
     let tx_valid: Vec<&RequestRecord> = valid
         .iter()
         .copied()
@@ -218,8 +254,9 @@ pub fn build_provider_payload(id: ProviderId, allr: &[RequestRecord]) -> Value {
             "med": percentile(&all_tps, 0.5),
             "med_7d": baselines.get("__default__").copied().or_else(|| percentile(&all_tps, 0.5)),
             "med_long": percentile(&long_tps, 0.5),
+            "decode_med": percentile(&all_dec, 0.5),
             "vis_cps": vis_cps,
-            "eff": if act_all > 0.0 { Some(out_valid as f64 / act_all) } else { None },
+            "eff": eff_all,
             "model_share": valid.iter().map(|r| r.dur()).sum::<f64>() / act_all.max(1e-9),
             "ttft_med": percentile(&ttfts, 0.5),
             "ttft_p90": percentile(&ttfts, 0.9),
@@ -229,18 +266,52 @@ pub fn build_provider_payload(id: ProviderId, allr: &[RequestRecord]) -> Value {
             "first": days.keys().next().cloned().unwrap_or_default(),
             "last": days.keys().next_back().cloned().unwrap_or_default(),
             "cost": allr.iter().map(|r| r.cost_usd()).sum::<f64>(),
-            "cost7": 0.0,
+            "cost7": cost7,
+            "cache_saved": cache_saved_all,
             "price_date": "2026-12-17",
         },
         "models": models,
         "daily": daily,
         "heat": heat,
-        "ctx": [],
-        "olen": [],
+        "ctx": ctx_buckets,
+        "olen": olen_buckets,
         "scatter": scatter,
         "by_model": by_model,
         "extra_tables": [],
     })
+}
+
+fn build_buckets<F>(recs: &[&RequestRecord], ranges: &[(u64, u64)], key: F) -> Vec<Value>
+where
+    F: Fn(&RequestRecord) -> u64,
+{
+    ranges
+        .iter()
+        .filter_map(|&(lo, hi)| {
+            let matching: Vec<&RequestRecord> = recs
+                .iter()
+                .copied()
+                .filter(|r| {
+                    let k = key(r);
+                    k >= lo && k < hi
+                })
+                .collect();
+            if matching.len() < 3 {
+                return None;
+            }
+            let tps: Vec<f64> = matching.iter().filter_map(|r| r.tps()).collect();
+            let ttfts: Vec<f64> = matching.iter().filter_map(|r| r.ttft()).collect();
+            Some(json!({
+                "lo": lo,
+                "hi": hi,
+                "n": matching.len(),
+                "med": percentile(&tps, 0.5),
+                "p25": percentile(&tps, 0.25),
+                "p75": percentile(&tps, 0.75),
+                "ttft": percentile(&ttfts, 0.5),
+            }))
+        })
+        .collect()
 }
 
 fn safe_json(v: &Value) -> String {
@@ -250,9 +321,13 @@ fn safe_json(v: &Value) -> String {
         .replace('&', "\\u0026")
 }
 
-pub fn write_provider_html(payload: &Value, out: &Path) -> std::io::Result<()> {
+pub fn write_provider_html(payload: &Value, nav: &[Value], out: &Path) -> std::io::Result<()> {
+    let mut enriched = payload.clone();
+    if let Some(obj) = enriched.as_object_mut() {
+        obj.insert("nav".to_string(), json!(nav));
+    }
     let html = REPORT_TMPL
-        .replace("/*__DATA__*/null", &safe_json(payload))
+        .replace("/*__DATA__*/null", &safe_json(&enriched))
         .replace("/*__CHARTJS__*/", CHART_JS);
     std::fs::write(out, html)
 }
