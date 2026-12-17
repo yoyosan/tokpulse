@@ -10,7 +10,7 @@ categories = ["command-line-utilities", "development-tools::profiling"]
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
-dirs = "6"
+dirs = "7"
 jiff = "1.1"
 open = "5"
 rayon = "1.10"
