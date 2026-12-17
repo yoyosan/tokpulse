@@ -4,7 +4,7 @@ use crate::engine::{
 };
 use crate::model::{Diagnosis, ProviderId, RequestRecord};
 use crate::providers::{collect_provider, collect_provider_recent};
-use chrono::{DateTime, Local, TimeZone};
+use jiff::{tz::TimeZone, Timestamp, ZonedDateTime};
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -268,12 +268,11 @@ pub fn collect_live_snapshot(
                 .rev()
                 .take(5)
                 .map(|r| {
-                    let dt: DateTime<Local> = Local
-                        .timestamp_opt(r.end as i64, 0)
-                        .single()
-                        .unwrap_or_else(Local::now);
+                    let dt = Timestamp::from_second(r.end as i64)
+                        .map(|ts| ts.to_zoned_datetime(TimeZone::system()))
+                        .unwrap_or_else(|_| ZonedDateTime::now());
                     RecentRequestRow {
-                        time_str: dt.format("%H:%M:%S").to_string(),
+                        time_str: dt.strftime("%H:%M:%S").to_string(),
                         model_short: id.short_model(&r.model),
                         tps: r.tps(),
                         output_tokens: r.output_tokens,

@@ -6,7 +6,7 @@ pub mod zcode;
 
 use crate::engine::fill_session_gaps;
 use crate::model::{ProviderId, RequestRecord};
-use chrono::DateTime;
+use jiff::Timestamp;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -33,9 +33,9 @@ pub fn iso_ts(s: &str) -> Option<f64> {
     if s.is_empty() {
         return None;
     }
-    DateTime::parse_from_rfc3339(s)
+    s.parse::<Timestamp>()
         .ok()
-        .map(|dt| dt.timestamp() as f64 + dt.timestamp_subsec_nanos() as f64 / 1e9)
+        .map(|ts| ts.as_second() as f64 + ts.subsec_nanosecond() as f64 / 1e9)
 }
 
 pub fn all_adapters() -> Vec<Box<dyn ProviderAdapter>> {

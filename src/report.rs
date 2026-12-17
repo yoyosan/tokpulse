@@ -1,6 +1,6 @@
 use crate::engine::{percentile, rolling_7d_baselines};
 use crate::model::{ProviderId, RequestRecord};
-use chrono::{DateTime, Datelike, Local, Timelike};
+use jiff::{tz::TimeZone, Timestamp, ZonedDateTime};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -10,8 +10,12 @@ const REPORT_TMPL: &str = include_str!("../assets/report-template.html");
 const COMPARE_TMPL: &str = include_str!("../assets/compare-template.html");
 
 fn day_str(ts: f64) -> String {
-    DateTime::from_timestamp(ts as i64, 0)
-        .map(|dt| dt.with_timezone(&Local).format("%Y-%m-%d").to_string())
+    Timestamp::from_second(ts as i64)
+        .map(|dt| {
+            dt.to_zoned_datetime(TimeZone::system())
+                .strftime("%Y-%m-%d")
+                .to_string()
+        })
         .unwrap_or_default()
 }
 
@@ -92,10 +96,10 @@ pub fn build_provider_payload(id: ProviderId, allr: &[RequestRecord]) -> Value {
     // Heatmap 7 x 24
     let mut hw: HashMap<(usize, usize), Vec<f64>> = HashMap::new();
     for r in &recs {
-        if let (Some(dt), Some(tps)) = (DateTime::from_timestamp(r.end as i64, 0), r.tps()) {
-            let l = dt.with_timezone(&Local);
+        if let (Ok(dt), Some(tps)) = (Timestamp::from_second(r.end as i64), r.tps()) {
+            let l = dt.to_zoned_datetime(TimeZone::system());
             hw.entry((
-                l.weekday().num_days_from_monday() as usize,
+                l.weekday().to_monday_zero_offset() as usize,
                 l.hour() as usize,
             ))
             .or_default()
@@ -201,7 +205,7 @@ pub fn build_provider_payload(id: ProviderId, allr: &[RequestRecord]) -> Value {
             "price_date": "2026-12-17",
             "method": "Generated 100% locally by TokPulse (offline, zero telemetry).",
         },
-        "generated": Local::now().format("%Y-%m-%d %H:%M").to_string(),
+        "generated": ZonedDateTime::now().strftime("%Y-%m-%d %H:%M").to_string(),
         "totals": {
             "n": recs.len(),
             "n_all": allr.len(),
@@ -255,7 +259,7 @@ pub fn write_provider_html(payload: &Value, out: &Path) -> std::io::Result<()> {
 
 pub fn write_compare_html(providers: &[Value], out: &Path) -> std::io::Result<()> {
     let data = json!({
-        "generated": Local::now().format("%Y-%m-%d %H:%M").to_string(),
+        "generated": ZonedDateTime::now().strftime("%Y-%m-%d %H:%M").to_string(),
         "providers": providers,
     });
     let html = COMPARE_TMPL
