@@ -29,9 +29,19 @@ KPI summary cards, daily per-model output TPS with 10th–90th percentile bands 
 
 ## Quick Start
 
-### 1. Download Pre-Built Binary (Recommended)
+### 1. Install Pre-Built Binary (Recommended)
 
-Grab the latest archive for **macOS (Apple Silicon / Intel)**, **Linux (`x86_64`)**, or **Windows (`x86_64`)** from [GitHub Releases](https://github.com/yoyosan/tokpulse/releases/latest), extract `tokpulse`, and move it onto your `PATH`.
+**macOS & Linux (1-line installer with SHA-256 verification):**
+```bash
+curl -fsSL https://raw.githubusercontent.com/yoyosan/tokpulse/main/install.sh | bash
+```
+
+**macOS / Linux (Homebrew formula):**
+```bash
+brew install https://raw.githubusercontent.com/yoyosan/tokpulse/main/Formula/tokpulse.rb
+```
+
+**Windows:** Download `tokpulse-v*-x86_64-pc-windows-msvc.zip` from [GitHub Releases](https://github.com/yoyosan/tokpulse/releases/latest), extract `tokpulse.exe`, and add it to your `PATH`.
 
 ### 2. Or Build from Source
 
