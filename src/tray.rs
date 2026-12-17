@@ -342,24 +342,8 @@ fn seg_alpha(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32, radius: f32) 
     smoothstep(radius + 0.06, radius - 0.04, d)
 }
 
-fn health_dot(level: Option<HealthLevel>) -> &'static str {
-    match level {
-        Some(HealthLevel::Healthy) => "🟢",
-        Some(HealthLevel::Tools) => "🟡",
-        Some(HealthLevel::Queue) => "🟠",
-        Some(HealthLevel::Slow) => "🔴",
-        Some(HealthLevel::Thinking) => "🟣",
-        None => "⚪",
-    }
-}
-
-/// Clean, pixel-aligned provider label with fixed-width health dot.
-fn provider_row_label(p: &ProviderLiveState, cfg: &TokPulseConfig) -> String {
-    let dot = if cfg.show_health_badge {
-        format!("{}  ", health_dot(health_of(p)))
-    } else {
-        String::new()
-    };
+/// Clean, pixel-aligned provider label (real colorful brand icon + health dot attached via `Submenu::set_icon`).
+fn provider_row_label(p: &ProviderLiveState) -> String {
     if p.active {
         let spd = p
             .win5_tps
@@ -374,18 +358,18 @@ fn provider_row_label(p: &ProviderLiveState, cfg: &TokPulseConfig) -> String {
             .prompt_tps_med
             .map(|v| format!(" · {:.0}k/s", v / 1e3))
             .unwrap_or_default();
-        format!("{dot}{}  —  {spd} · {eff}{pr}", p.id.display_name())
+        format!("{}  —  {spd} · {eff}{pr}", p.id.display_name())
     } else if let Some(b) = p.base_7d {
-        format!("{dot}{}  —  idle · {b:.0} 7d", p.id.display_name())
+        format!("{}  —  idle · {b:.0} 7d", p.id.display_name())
     } else {
-        format!("{dot}{}  —  idle", p.id.display_name())
+        format!("{}  —  idle", p.id.display_name())
     }
 }
 
 fn cmd_mod() -> Modifiers {
     #[cfg(target_os = "macos")]
     {
-        Modifiers::SUPER
+        Modifiers::META
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -517,6 +501,24 @@ struct MenuHandles {
     refresh_item: MenuItem,
 }
 
+fn apply_submenu_icon(sub: &Submenu, p: &ProviderLiveState, cfg: &TokPulseConfig) {
+    let health = health_of(p);
+    let icon = render_menu_icon(p.id, health, cfg);
+    #[cfg(target_os = "macos")]
+    {
+        let use_template = !cfg.colorful_icons && !(cfg.show_health_badge && health.is_some());
+        if use_template {
+            sub.set_icon_templated(Some(icon));
+        } else {
+            sub.set_icon(Some(icon));
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        sub.set_icon(Some(icon));
+    }
+}
+
 impl MenuHandles {
     fn build(snap: &LiveSnapshot, cfg: &TokPulseConfig) -> (Menu, Self) {
         let menu = Menu::new();
@@ -530,8 +532,8 @@ impl MenuHandles {
 
         let mut providers = Vec::with_capacity(ProviderId::ALL.len());
         for p in &snap.providers {
-            let submenu = Submenu::new(provider_row_label(p, cfg), true);
-            submenu.set_icon(Some(render_menu_icon(p.id, health_of(p), cfg)));
+            let submenu = Submenu::new(provider_row_label(p), true);
+            apply_submenu_icon(&submenu, p, cfg);
             populate_provider_submenu(&submenu, p);
             let _ = menu.append(&submenu);
             providers.push(ProviderMenuHandles {
@@ -550,13 +552,13 @@ impl MenuHandles {
             MenuId::new(ID_OPEN_COMPARE),
             "Open All-Providers Comparison…",
             true,
-            Some(Accelerator::new(Some(m), Code::KeyC)),
+            Some(Accelerator::new(m, Code::KeyC)),
         ));
         let refresh_item = MenuItem::with_id(
             MenuId::new(ID_REFRESH_ALL),
             "Refresh Reports && 7d Baselines",
             true,
-            Some(Accelerator::new(Some(m), Code::KeyR)),
+            Some(Accelerator::new(m, Code::KeyR)),
         );
         let _ = menu.append(&refresh_item);
 
@@ -565,13 +567,13 @@ impl MenuHandles {
             MenuId::new(ID_OPEN_SETTINGS),
             "Settings…",
             true,
-            Some(Accelerator::new(Some(m), Code::Comma)),
+            Some(Accelerator::new(m, Code::Comma)),
         ));
         let _ = menu.append(&MenuItem::with_id(
             MenuId::new(ID_QUIT),
             "Quit TokPulse",
             true,
-            Some(Accelerator::new(Some(m), Code::KeyQ)),
+            Some(Accelerator::new(m, Code::KeyQ)),
         ));
 
         let mut handles = Self {
@@ -619,9 +621,8 @@ impl MenuHandles {
             let Some(p) = snap.providers.iter().find(|x| x.id == h.id) else {
                 continue;
             };
-            h.submenu.set_text(provider_row_label(p, cfg));
-            h.submenu
-                .set_icon(Some(render_menu_icon(p.id, health_of(p), cfg)));
+            h.submenu.set_text(provider_row_label(p));
+            apply_submenu_icon(&h.submenu, p, cfg);
 
             let digest = format!(
                 "{}|{:.1}|{:.1}|{}|{}",
@@ -664,14 +665,20 @@ fn apply_tray_state(
     refreshing: bool,
 ) {
     let icon = render_tray_icon(snap, cfg);
-    let _ = tray_icon.set_icon(Some(icon));
     #[cfg(target_os = "macos")]
     {
-        // Only use monochrome template tinting when colorful icons AND health badge are off
         let use_template =
             !cfg.colorful_icons && !(cfg.show_health_badge && snap.active_provider.is_some());
-        tray_icon.set_icon_as_template(use_template);
+        if use_template {
+            let _ = tray_icon.set_icon_templated(Some(icon));
+        } else {
+            let _ = tray_icon.set_icon(Some(icon));
+        }
         tray_icon.set_title(Some(snap.bar_title_for(cfg)));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = tray_icon.set_icon(Some(icon));
     }
     let _ = tray_icon.set_tooltip(Some(snap.tooltip()));
     handles.update(snap, cfg, refreshing);
@@ -687,9 +694,9 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
     let proxy = event_loop.create_proxy();
 
     let menu_proxy = proxy.clone();
-    MenuEvent::set_event_handler(Some(move |ev: MenuEvent| {
+    MenuEvent::set_event_handler(Some(Arc::new(move |ev: MenuEvent| {
         let _ = menu_proxy.send_event(UserEvent::MenuAction(ev.id.0));
-    }));
+    })));
 
     let mut initial_cfg = load_config();
     if let Some(p) = poll_secs_override {
@@ -715,16 +722,22 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
     #[allow(unused_mut)]
     let mut builder = TrayIconBuilder::new()
         .with_menu(Box::new(initial_menu))
-        .with_tooltip(initial_snap.tooltip())
-        .with_icon(icon);
+        .with_tooltip(initial_snap.tooltip());
 
     #[cfg(target_os = "macos")]
     {
         let use_template = !initial_cfg.colorful_icons
             && !(initial_cfg.show_health_badge && initial_snap.active_provider.is_some());
-        builder = builder
-            .with_icon_as_template(use_template)
-            .with_title(initial_snap.bar_title_for(&initial_cfg));
+        builder = if use_template {
+            builder.with_icon_templated(icon)
+        } else {
+            builder.with_icon(icon)
+        }
+        .with_title(initial_snap.bar_title_for(&initial_cfg));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder = builder.with_icon(icon);
     }
 
     let tray_icon: TrayIcon = builder.build().expect("failed to create system tray icon");
