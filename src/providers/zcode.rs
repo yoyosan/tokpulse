@@ -161,3 +161,25 @@ fn parse_rollout(path: &Path) -> Vec<RequestRecord> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_anonymized_zcode_rollout_fixture() {
+        let tmp =
+            std::env::temp_dir().join(format!("model-io-sess_test_{}.jsonl", std::process::id()));
+        let sample = r#"{"sessionId":"sess_abc123456789","startedAt":"2026-12-17T10:00:00.000Z","completedAt":"2026-12-17T10:00:05.000Z","durationMs":4000,"model":{"modelId":"GLM-5.4"},"response":{"text":"Hello world from ZCode","reasoning":"thinking...","usage":{"outputTokens":200,"inputTokens":5000,"cacheReadTokens":3000}}}"#;
+        std::fs::write(&tmp, format!("{sample}\n")).unwrap();
+        let recs = parse_rollout(&tmp);
+        let _ = std::fs::remove_file(&tmp);
+
+        assert_eq!(recs.len(), 1);
+        let r = &recs[0];
+        assert_eq!(r.provider, ProviderId::ZCode);
+        assert_eq!(r.model, "GLM-5.4");
+        assert!((r.dur() - 4.0).abs() < 1e-6);
+        assert!((r.tps().unwrap() - 50.0).abs() < 1e-6);
+    }
+}

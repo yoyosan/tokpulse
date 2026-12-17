@@ -93,3 +93,63 @@ pub fn collect_all_recent(lookback_secs: u64) -> Vec<RequestRecord> {
     let cutoff = SystemTime::now().checked_sub(Duration::from_secs(lookback_secs + 60));
     collect_all_since(cutoff)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_rfc3339_timestamps() {
+        let ts = iso_ts("2026-12-17T10:00:00.500Z").unwrap();
+        assert!((ts - 1_797_501_600.5).abs() < 1e-3);
+        assert!(iso_ts("").is_none());
+        assert!(iso_ts("not-a-date").is_none());
+    }
+
+    #[test]
+    fn routes_deepseek_models_from_any_harness() {
+        let mut recs = vec![
+            RequestRecord {
+                provider: ProviderId::Claude,
+                start: 10.0,
+                end: 20.0,
+                first_block: None,
+                output_tokens: 500,
+                input_tokens: 1000,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+                thinking_tokens: 0,
+                text_chars: 0,
+                model: "deepseek-reasoner".to_string(),
+                session_id: "s1".to_string(),
+                project: "p".to_string(),
+                is_subagent: false,
+                tool_exec_sec: 0.0,
+                harness_sec: 0.0,
+                prev_tools: vec![],
+            },
+            RequestRecord {
+                provider: ProviderId::Claude,
+                start: 30.0,
+                end: 40.0,
+                first_block: None,
+                output_tokens: 500,
+                input_tokens: 1000,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+                thinking_tokens: 0,
+                text_chars: 0,
+                model: "claude-opus-5-5".to_string(),
+                session_id: "s1".to_string(),
+                project: "p".to_string(),
+                is_subagent: false,
+                tool_exec_sec: 0.0,
+                harness_sec: 0.0,
+                prev_tools: vec![],
+            },
+        ];
+        normalize_provider_routing(&mut recs);
+        assert_eq!(recs[0].provider, ProviderId::DeepSeek);
+        assert_eq!(recs[1].provider, ProviderId::Claude);
+    }
+}

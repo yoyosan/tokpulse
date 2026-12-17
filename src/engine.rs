@@ -377,4 +377,87 @@ mod tests {
         assert_eq!(d.category, "tools_harness");
         assert!(d.headline.contains("run_command"));
     }
+
+    #[test]
+    fn diagnoses_compaction_cache_bust_queue_thinking_and_healthy() {
+        let mut base = HashMap::new();
+        base.insert("claude-opus-5-5".to_string(), 100.0);
+
+        // Compaction soon (>=80% of 200k)
+        let mut comp = mk_req(0.0, 5.0, 500, 0.0, &[]);
+        comp.cache_read_tokens = 175_000;
+        assert_eq!(
+            diagnose_window(ProviderId::Claude, &[&comp], &base)
+                .unwrap()
+                .category,
+            "compaction_soon"
+        );
+
+        // Cache-miss prefill (TTFT >= 4s, cache < 55%, prompt >= 15k)
+        let mut bust = mk_req(0.0, 10.0, 800, 0.0, &[]);
+        bust.first_block = Some(5.5);
+        bust.input_tokens = 25_000;
+        bust.cache_read_tokens = 5_000;
+        assert_eq!(
+            diagnose_window(ProviderId::Claude, &[&bust], &base)
+                .unwrap()
+                .category,
+            "cache_miss_prefill"
+        );
+
+        // Provider queue (TTFT >= 5.5s, cache >= 80%)
+        let mut queue = mk_req(0.0, 12.0, 900, 0.0, &[]);
+        queue.first_block = Some(6.5);
+        queue.cache_read_tokens = 50_000;
+        assert_eq!(
+            diagnose_window(ProviderId::Claude, &[&queue], &base)
+                .unwrap()
+                .category,
+            "provider_queue"
+        );
+
+        // Thinking-heavy (>=50% reasoning)
+        let mut think = mk_req(0.0, 5.0, 500, 0.0, &[]);
+        think.thinking_tokens = 350;
+        assert_eq!(
+            diagnose_window(ProviderId::Claude, &[&think], &base)
+                .unwrap()
+                .category,
+            "thinking_heavy"
+        );
+
+        // Healthy
+        let ok = mk_req(0.0, 5.0, 500, 0.5, &[]);
+        assert_eq!(
+            diagnose_window(ProviderId::Claude, &[&ok], &base)
+                .unwrap()
+                .category,
+            "healthy"
+        );
+    }
+
+    #[test]
+    fn fills_session_gaps_up_to_idle_threshold() {
+        let mut recs = vec![
+            mk_req(0.0, 5.0, 200, 0.0, &[]),
+            mk_req(15.0, 20.0, 200, 0.0, &[]), // 10s gap -> filled
+            mk_req(120.0, 125.0, 200, 0.0, &[]), // 100s gap (>60s idle) -> ignored
+        ];
+        fill_session_gaps(&mut recs);
+        assert!((recs[0].tool_exec_sec - 0.0).abs() < 1e-6);
+        assert!((recs[1].tool_exec_sec - 10.0).abs() < 1e-6);
+        assert!((recs[2].tool_exec_sec - 0.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn wall_effective_merges_parallel_sessions() {
+        let mut r1 = mk_req(0.0, 10.0, 500, 0.0, &[]);
+        let mut r2 = mk_req(0.0, 10.0, 500, 0.0, &[]);
+        r1.session_id = "s1".to_string();
+        r2.session_id = "s2".to_string();
+        let (eff, sessions) = wall_effective(&[&r1, &r2]);
+        assert_eq!(sessions, 2);
+        // 1000 total tokens in 10s merged wall-clock -> 100 tok/s
+        assert!((eff.unwrap() - 100.0).abs() < 1e-6);
+    }
 }

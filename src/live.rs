@@ -372,3 +372,111 @@ pub fn fmt_tokens(n: u64) -> String {
         format!("{n}")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_provider_state(
+        id: ProviderId,
+        active: bool,
+        tps: f64,
+        eff: f64,
+        end: f64,
+    ) -> ProviderLiveState {
+        ProviderLiveState {
+            id,
+            active,
+            latest_end: end,
+            last_tps: Some(tps),
+            win5_tps: Some(tps),
+            win5_eff: Some(eff),
+            active_sessions: 1,
+            base_7d: Some(80.0),
+            ttft_med: Some(2.5),
+            prompt_tps_med: Some(42_000.0),
+            cache_hit_pct: Some(95.0),
+            latest_ctx_tokens: 50_000,
+            latest_ctx_limit: 200_000,
+            burn30_tokens: 100_000,
+            burn30_usd: 0.50,
+            slowest_tools: vec![],
+            last_reqs: vec![],
+            diagnosis: None,
+        }
+    }
+
+    fn mk_snap(providers: Vec<ProviderLiveState>) -> LiveSnapshot {
+        let active_provider = providers
+            .iter()
+            .filter(|p| p.active)
+            .max_by(|a, b| a.latest_end.partial_cmp(&b.latest_end).unwrap())
+            .map(|p| p.id);
+        LiveSnapshot {
+            providers,
+            active_provider,
+            total_burn30_tokens: 0,
+            total_burn30_usd: 0.0,
+            block_overview: BlockOverview {
+                total_tokens: 0,
+                total_cost_usd: 0.0,
+                total_cache_saved_usd: 0.0,
+                min_resets_in_secs: None,
+                providers: vec![],
+            },
+        }
+    }
+
+    #[test]
+    fn formats_bar_title_across_formats_and_multi_model() {
+        let idle = mk_snap(vec![mk_provider_state(
+            ProviderId::Claude,
+            false,
+            0.0,
+            0.0,
+            0.0,
+        )]);
+        assert_eq!(idle.bar_title_for(&TokPulseConfig::default()), "idle");
+
+        let one = mk_snap(vec![mk_provider_state(
+            ProviderId::Gemini,
+            true,
+            94.0,
+            80.0,
+            100.0,
+        )]);
+        assert_eq!(one.bar_title_for(&TokPulseConfig::default()), "94 t/s");
+        assert_eq!(
+            one.bar_title_for(&TokPulseConfig {
+                bar_format: BarFormat::OutPrompt,
+                ..TokPulseConfig::default()
+            }),
+            "94 · 42k/s"
+        );
+        assert_eq!(
+            one.bar_title_for(&TokPulseConfig {
+                bar_format: BarFormat::OutEff,
+                ..TokPulseConfig::default()
+            }),
+            "94 out · 80 eff"
+        );
+
+        let three = mk_snap(vec![
+            mk_provider_state(ProviderId::Claude, true, 120.0, 90.0, 300.0),
+            mk_provider_state(ProviderId::Gemini, true, 94.0, 80.0, 200.0),
+            mk_provider_state(ProviderId::Codex, true, 52.0, 48.0, 100.0),
+        ]);
+        assert_eq!(
+            three.bar_title_for(&TokPulseConfig::default()),
+            "120 | 94 +1"
+        );
+    }
+
+    #[test]
+    fn formats_token_magnitudes() {
+        assert_eq!(fmt_tokens(420), "420");
+        assert_eq!(fmt_tokens(12_500), "12.5k");
+        assert_eq!(fmt_tokens(3_400_000), "3.4M");
+        assert_eq!(fmt_tokens(2_500_000_000), "2.50B");
+    }
+}

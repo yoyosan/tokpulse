@@ -100,3 +100,30 @@ pub fn save_config(cfg: &TokPulseConfig) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_roundtrip_and_defaults() {
+        let partial: TokPulseConfig = serde_json::from_str(r#"{"colorful_icons": false}"#).unwrap();
+        assert!(!partial.colorful_icons);
+        assert_eq!(partial.theme, ThemeMode::System);
+        assert_eq!(partial.bar_format, BarFormat::CleanTps);
+        assert!(partial.show_5h_block);
+        assert_eq!(partial.poll_secs, 3);
+
+        let full = TokPulseConfig {
+            theme: ThemeMode::Dark,
+            bar_format: BarFormat::OutPrompt,
+            poll_secs: 5,
+            ..TokPulseConfig::default()
+        };
+        let encoded = serde_json::to_string(&full).unwrap();
+        let decoded: TokPulseConfig = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded.theme, ThemeMode::Dark);
+        assert_eq!(decoded.bar_format, BarFormat::OutPrompt);
+        assert_eq!(decoded.poll_secs, 5);
+    }
+}

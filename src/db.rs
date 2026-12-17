@@ -56,11 +56,14 @@ pub fn db_path() -> PathBuf {
 }
 
 fn open_db() -> rusqlite::Result<Connection> {
-    let p = db_path();
+    open_db_at(&db_path())
+}
+
+fn open_db_at(p: &Path) -> rusqlite::Result<Connection> {
     if let Some(parent) = p.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let conn = Connection::open(&p)?;
+    let conn = Connection::open(p)?;
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
@@ -91,7 +94,7 @@ fn open_db() -> rusqlite::Result<Connection> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600));
+        let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600));
     }
     Ok(conn)
 }
@@ -441,4 +444,77 @@ pub fn export_csv(out_path: &Path) -> Result<usize, String> {
     }
     std::fs::write(out_path, csv).map_err(|e| e.to_string())?;
     Ok(count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_rec(start: f64, end: f64, out: u64) -> RequestRecord {
+        RequestRecord {
+            provider: ProviderId::Claude,
+            start,
+            end,
+            first_block: Some(start + 1.0),
+            output_tokens: out,
+            input_tokens: 1_000,
+            cache_read_tokens: 49_000,
+            cache_write_tokens: 0,
+            thinking_tokens: 0,
+            text_chars: 1_500,
+            model: "claude-sonnet-5-5".to_string(),
+            session_id: "test-sess".to_string(),
+            project: "test-proj".to_string(),
+            is_subagent: false,
+            tool_exec_sec: 0.0,
+            harness_sec: 0.0,
+            prev_tools: vec![],
+        }
+    }
+
+    #[test]
+    fn sqlite_schema_and_idempotent_insert_work() {
+        let tmp = std::env::temp_dir().join(format!("tokpulse-test-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+
+        let mut conn = open_db_at(&tmp).unwrap();
+        let rec = mk_rec(1_700_000_000.0, 1_700_000_010.0, 800);
+        for _ in 0..2 {
+            let tx = conn.transaction().unwrap();
+            tx.execute(
+                "INSERT OR IGNORE INTO requests (
+                    provider, model, session_id, project, start_ts, end_ts, first_block,
+                    output_tokens, input_tokens, cache_read_tokens, cache_write_tokens,
+                    thinking_tokens, text_chars, tool_exec_sec, harness_sec, cost_usd, cache_saved_usd
+                ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+                params![
+                    rec.provider.slug(),
+                    rec.model,
+                    rec.session_id,
+                    rec.project,
+                    rec.start,
+                    rec.end,
+                    rec.first_block,
+                    rec.output_tokens as i64,
+                    rec.input_tokens as i64,
+                    rec.cache_read_tokens as i64,
+                    rec.cache_write_tokens as i64,
+                    rec.thinking_tokens as i64,
+                    rec.text_chars as i64,
+                    rec.tool_exec_sec,
+                    rec.harness_sec,
+                    rec.cost_usd(),
+                    rec.cache_saved_usd(),
+                ],
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        }
+
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM requests", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1, "duplicate insert must be ignored");
+        let _ = std::fs::remove_file(&tmp);
+    }
 }

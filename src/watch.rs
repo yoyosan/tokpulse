@@ -156,3 +156,30 @@ pub fn run_watch(interval_secs: u64, waybar: bool, once: bool) {
         std::thread::sleep(Duration::from_secs(interval_secs.max(1)));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::BlockOverview;
+
+    #[test]
+    fn waybar_json_emits_valid_idle_payload() {
+        let snap = LiveSnapshot {
+            providers: vec![],
+            active_provider: None,
+            total_burn30_tokens: 0,
+            total_burn30_usd: 0.0,
+            block_overview: BlockOverview {
+                total_tokens: 0,
+                total_cost_usd: 0.0,
+                total_cache_saved_usd: 0.0,
+                min_resets_in_secs: None,
+                providers: vec![],
+            },
+        };
+        let raw = render_waybar_json(&snap);
+        let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["class"], "idle");
+        assert_eq!(parsed["text"], "⚡ idle");
+    }
+}

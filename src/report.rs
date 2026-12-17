@@ -342,3 +342,60 @@ pub fn write_compare_html(providers: &[Value], out: &Path) -> std::io::Result<()
         .replace("/*__CHARTJS__*/", CHART_JS);
     std::fs::write(out, html)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_rec(start: f64, end: f64, out: u64, prompt_cr: u64, sess: &str) -> RequestRecord {
+        RequestRecord {
+            provider: ProviderId::Claude,
+            start,
+            end,
+            first_block: Some(start + 1.0),
+            output_tokens: out,
+            input_tokens: 1_000,
+            cache_read_tokens: prompt_cr,
+            cache_write_tokens: 0,
+            thinking_tokens: 50,
+            text_chars: out * 3,
+            model: "claude-opus-5-5".to_string(),
+            session_id: sess.to_string(),
+            project: "demo".to_string(),
+            is_subagent: false,
+            tool_exec_sec: 0.0,
+            harness_sec: 0.0,
+            prev_tools: vec![],
+        }
+    }
+
+    #[test]
+    fn report_payload_populates_decode_buckets_and_cost7() {
+        let base_t = 1_797_000_000.0;
+        let recs = vec![
+            mk_rec(base_t, base_t + 10.0, 900, 30_000, "s1"),
+            mk_rec(base_t + 20.0, base_t + 30.0, 900, 30_000, "s1"),
+            mk_rec(base_t + 40.0, base_t + 50.0, 900, 30_000, "s1"),
+            mk_rec(base_t + 60.0, base_t + 70.0, 900, 30_000, "s1"),
+            mk_rec(base_t + 80.0, base_t + 90.0, 900, 30_000, "s1"),
+        ];
+        let payload = build_provider_payload(ProviderId::Claude, &recs);
+        let t = &payload["totals"];
+        // 900 tok / 10s = 90 tok/s; pure decode = 900 / (10 - 1) = 100 tok/s
+        assert!((t["med"].as_f64().unwrap() - 90.0).abs() < 1e-6);
+        assert!((t["decode_med"].as_f64().unwrap() - 100.0).abs() < 1e-6);
+        assert!(t["cost7"].as_f64().unwrap() > 0.0);
+        assert!(t["cache_saved"].as_f64().unwrap() > 0.0);
+        assert!(!payload["ctx"].as_array().unwrap().is_empty());
+        assert!(!payload["olen"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn safe_json_escapes_html_script_breakers() {
+        let v = json!({"name": "</script><img src=x>&"});
+        let escaped = safe_json(&v);
+        assert!(!escaped.contains("</script>"));
+        assert!(escaped.contains("\\u003c/script\\u003e"));
+        assert!(escaped.contains("\\u0026"));
+    }
+}

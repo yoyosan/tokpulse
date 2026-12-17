@@ -340,3 +340,74 @@ pub struct Diagnosis {
     pub headline: String,
     pub detail: String,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_rec() -> RequestRecord {
+        RequestRecord {
+            provider: ProviderId::Claude,
+            start: 100.0,
+            end: 110.0,
+            first_block: Some(102.0),
+            output_tokens: 800,
+            input_tokens: 2_000,
+            cache_read_tokens: 48_000,
+            cache_write_tokens: 1_000,
+            thinking_tokens: 100,
+            text_chars: 2_400,
+            model: "claude-opus-5-5".to_string(),
+            session_id: "sess1".to_string(),
+            project: "demo".to_string(),
+            is_subagent: false,
+            tool_exec_sec: 2.0,
+            harness_sec: 0.5,
+            prev_tools: vec!["Bash".to_string()],
+        }
+    }
+
+    #[test]
+    fn computes_prompt_decode_and_tps_metrics() {
+        let r = sample_rec();
+        assert!((r.dur() - 10.0).abs() < 1e-6);
+        assert_eq!(r.prompt_tokens(), 51_000);
+        assert_eq!(r.uncached_prompt_tokens(), 3_000);
+        assert!((r.ttft().unwrap() - 2.0).abs() < 1e-6);
+        assert!((r.tps().unwrap() - 80.0).abs() < 1e-6);
+        // Pure decode: 800 tokens in (10 - 2) = 8s -> 100 tok/s
+        assert!((r.decode_tps().unwrap() - 100.0).abs() < 1e-6);
+        assert!((r.prompt_tps().unwrap() - 25_500.0).abs() < 1e-6);
+        assert!((r.prefill_tps().unwrap() - 1_500.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn rejects_outlier_and_tiny_requests_for_tps() {
+        let mut tiny = sample_rec();
+        tiny.output_tokens = 10;
+        assert!(tiny.tps().is_none());
+
+        let mut fast = sample_rec();
+        fast.end = 100.5;
+        fast.output_tokens = 500; // 1000 tok/s > 600 cap
+        assert!(fast.tps().is_none());
+    }
+
+    #[test]
+    fn computes_cost_and_kv_cache_savings() {
+        let r = sample_rec();
+        // claude-opus-5-5: (4.0, 20.0, 5.0, 0.20) per 1M
+        let expected_cost = (2_000.0 * 4.0 + 1_000.0 * 5.0 + 48_000.0 * 0.20 + 800.0 * 20.0) / 1e6;
+        let expected_saved = 48_000.0 * (4.0 - 0.20) / 1e6;
+        assert!((r.cost_usd() - expected_cost).abs() < 1e-9);
+        assert!((r.cache_saved_usd() - expected_saved).abs() < 1e-9);
+    }
+
+    #[test]
+    fn deepseek_pricing_applies_across_any_provider() {
+        let (ri, ro, _, rcr) = ProviderId::Claude.default_pricing("deepseek-chat");
+        assert!((ri - 0.28).abs() < 1e-6);
+        assert!((ro - 0.42).abs() < 1e-6);
+        assert!((rcr - 0.028).abs() < 1e-6);
+    }
+}

@@ -1,0 +1,37 @@
+use std::process::Command;
+
+#[test]
+fn cli_version_succeeds() {
+    let out = Command::new(env!("CARGO_BIN_EXE_tokpulse"))
+        .arg("--version")
+        .output()
+        .expect("failed to run tokpulse --version");
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("tokpulse"));
+}
+
+#[test]
+fn cli_help_lists_all_subcommands() {
+    let out = Command::new(env!("CARGO_BIN_EXE_tokpulse"))
+        .arg("--help")
+        .output()
+        .expect("failed to run tokpulse --help");
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for sub in [
+        "doctor",
+        "summary",
+        "report",
+        "tray",
+        "watch",
+        "autostart",
+        "blocks",
+        "daily",
+    ] {
+        assert!(
+            stdout.contains(sub),
+            "expected subcommand `{sub}` in --help output"
+        );
+    }
+}

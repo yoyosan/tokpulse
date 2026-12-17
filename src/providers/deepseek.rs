@@ -126,3 +126,26 @@ fn parse_jsonl(path: &Path) -> Vec<RequestRecord> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_anonymized_deepseek_jsonl_fixture() {
+        let tmp = std::env::temp_dir().join(format!("tokpulse-ds-{}.jsonl", std::process::id()));
+        let sample = r#"{"model":"deepseek-reasoner","timestamp":1797501610.0,"duration_ms":8000,"usage":{"prompt_tokens":10000,"prompt_cache_hit_tokens":8000,"completion_tokens":640,"completion_tokens_details":{"reasoning_tokens":240}}}"#;
+        std::fs::write(&tmp, format!("{sample}\n")).unwrap();
+        let recs = parse_jsonl(&tmp);
+        let _ = std::fs::remove_file(&tmp);
+
+        assert_eq!(recs.len(), 1);
+        let r = &recs[0];
+        assert_eq!(r.provider, ProviderId::DeepSeek);
+        assert_eq!(r.output_tokens, 640);
+        assert_eq!(r.input_tokens, 2000);
+        assert_eq!(r.cache_read_tokens, 8000);
+        assert_eq!(r.thinking_tokens, 240);
+        assert!((r.tps().unwrap() - 80.0).abs() < 1e-6);
+    }
+}
