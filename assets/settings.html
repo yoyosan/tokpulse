@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TokPulse Settings</title>
+  <style>
+    :root {
+      --bg: #f4f5f8;
+      --card: #ffffff;
+      --border: rgba(0, 0, 0, 0.10);
+      --fg: #111827;
+      --muted: #4b5563;
+      --accent: #1d4ed8;
+      --accent-fg: #ffffff;
+      --pill-bg: #eef2ff;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f1116;
+        --card: #1b1d23;
+        --border: rgba(255, 255, 255, 0.12);
+        --fg: #f3f4f6;
+        --muted: #a8b0be;
+        --accent: #3b82f6;
+        --accent-fg: #ffffff;
+        --pill-bg: rgba(59, 130, 246, 0.16);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 28px 18px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      line-height: 1.5;
+    }
+    .wrap { max-width: 560px; margin: 0 auto; }
+    header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+    h1 { font-size: 20px; margin: 0; letter-spacing: -0.02em; }
+    .badge {
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--pill-bg);
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px 20px;
+      margin-bottom: 14px;
+    }
+    .section-title {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      font-weight: 700;
+      margin: 0 0 12px;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 10px 0;
+      border-top: 1px solid var(--border);
+    }
+    .row:first-of-type { border-top: none; padding-top: 2px; }
+    .row:last-of-type { padding-bottom: 2px; }
+    .label { font-size: 14px; font-weight: 500; }
+    .desc { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .seg { display: flex; gap: 6px; flex-wrap: wrap; }
+    .seg button {
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--fg);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .seg button.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-fg);
+    }
+    input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    select {
+      background: var(--card);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 13px;
+    }
+    .footer {
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 16px;
+    }
+    .saved {
+      position: fixed;
+      bottom: 18px;
+      right: 18px;
+      background: var(--accent);
+      color: var(--accent-fg);
+      padding: 8px 14px;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 600;
+      opacity: 0;
+      transform: translateY(6px);
+      transition: opacity 160ms ease, transform 160ms ease;
+      pointer-events: none;
+    }
+    .saved.show { opacity: 1; transform: translateY(0); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>TokPulse Settings</h1>
+        <div class="desc">Changes apply live to your menu bar &amp; dropdown</div>
+      </div>
+      <span class="badge">100% Local</span>
+    </header>
+
+    <div class="card">
+      <div class="section-title">Appearance &amp; Icons</div>
+      <div class="row">
+        <div>
+          <div class="label">Icon Style</div>
+          <div class="desc">Applies to both the menu bar and all dropdown provider icons</div>
+        </div>
+        <div class="seg">
+          <button id="icon-color" onclick="setVal('colorful_icons', true)">Colorful</button>
+          <button id="icon-mono" onclick="setVal('colorful_icons', false)">Monochrome</button>
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <div class="label">Health Status Badge</div>
+          <div class="desc">Show green / yellow / orange / red health dot on active provider icons</div>
+        </div>
+        <input type="checkbox" id="chk-health" onchange="setVal('show_health_badge', this.checked)" />
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="section-title">Menu Bar Display</div>
+      <div class="row" style="flex-direction:column; align-items:flex-start;">
+        <div>
+          <div class="label">Number Format (1 Active Model)</div>
+          <div class="desc">Smoothed 5-minute output speed with explicit units</div>
+        </div>
+        <div class="seg" style="margin-top:6px;">
+          <button id="fmt-clean_tps" onclick="setVal('bar_format', 'clean_tps')">Clean TPS (94 t/s)</button>
+          <button id="fmt-out_prompt" onclick="setVal('bar_format', 'out_prompt')">Output + Prompt (94 · 29k/s)</button>
+          <button id="fmt-out_eff" onclick="setVal('bar_format', 'out_eff')">Output + Effective (94 out · 80 eff)</button>
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <div class="label">Multi-Model Side-by-Side</div>
+          <div class="desc">When 2+ agents run concurrently, show top 2 icons &amp; speeds side-by-side (+N overflow)</div>
+        </div>
+        <input type="checkbox" id="chk-multi" onchange="setVal('multi_model_bar', this.checked)" />
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="section-title">Polling</div>
+      <div class="row">
+        <div>
+          <div class="label">Refresh Interval</div>
+          <div class="desc">How often TokPulse checks recently modified local agent logs</div>
+        </div>
+        <select id="sel-poll" onchange="setVal('poll_secs', Number(this.value))">
+          <option value="2">Every 2 seconds</option>
+          <option value="3">Every 3 seconds (Recommended)</option>
+          <option value="5">Every 5 seconds</option>
+          <option value="10">Every 10 seconds</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="footer">Saved automatically to <code>~/.tokpulse/config.json</code> (0600 permissions)</div>
+  </div>
+  <div id="toast" class="saved">✓ Applied live</div>
+
+  <script>
+    const TOKEN = "__TOKEN__";
+    let cfg = {};
+
+    async function load() {
+      const r = await fetch(`/api/config?token=${TOKEN}`);
+      cfg = await r.json();
+      syncUI();
+    }
+
+    function syncUI() {
+      document.getElementById('icon-color').classList.toggle('active', !!cfg.colorful_icons);
+      document.getElementById('icon-mono').classList.toggle('active', !cfg.colorful_icons);
+      document.getElementById('chk-health').checked = !!cfg.show_health_badge;
+      document.getElementById('chk-multi').checked = !!cfg.multi_model_bar;
+      for (const k of ['clean_tps', 'out_prompt', 'out_eff']) {
+        document.getElementById('fmt-' + k).classList.toggle('active', cfg.bar_format === k);
+      }
+      document.getElementById('sel-poll').value = String(cfg.poll_secs || 3);
+    }
+
+    let toastTimer = null;
+    async function setVal(key, val) {
+      cfg[key] = val;
+      syncUI();
+      await fetch(`/api/config?token=${TOKEN}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cfg),
+      });
+      const t = document.getElementById('toast');
+      t.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.remove('show'), 1500);
+    }
+
+    load();
+  </script>
+</body>
+</html>

@@ -1,0 +1,78 @@
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BarFormat {
+    /// Clean smoothed 5m output TPS (e.g. "94 t/s")
+    #[default]
+    CleanTps,
+    /// Output TPS + Prompt read speed (e.g. "94 · 29k/s")
+    OutPrompt,
+    /// Explicitly labeled Output + Effective wall-clock TPS (e.g. "94 out · 80 eff")
+    OutEff,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TokPulseConfig {
+    #[serde(default = "default_true")]
+    pub colorful_icons: bool,
+    #[serde(default = "default_true")]
+    pub show_health_badge: bool,
+    #[serde(default = "default_true")]
+    pub multi_model_bar: bool,
+    #[serde(default)]
+    pub bar_format: BarFormat,
+    #[serde(default = "default_poll_secs")]
+    pub poll_secs: u64,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_poll_secs() -> u64 {
+    3
+}
+
+impl Default for TokPulseConfig {
+    fn default() -> Self {
+        Self {
+            colorful_icons: true,
+            show_health_badge: true,
+            multi_model_bar: true,
+            bar_format: BarFormat::CleanTps,
+            poll_secs: 3,
+        }
+    }
+}
+
+pub fn config_path() -> PathBuf {
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".tokpulse")
+        .join("config.json")
+}
+
+pub fn load_config() -> TokPulseConfig {
+    let p = config_path();
+    std::fs::read_to_string(&p)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_config(cfg: &TokPulseConfig) {
+    let p = config_path();
+    if let Some(parent) = p.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(cfg) {
+        let _ = std::fs::write(&p, json);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600));
+        }
+    }
+}

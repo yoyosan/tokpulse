@@ -1,3 +1,4 @@
+use crate::config::{BarFormat, TokPulseConfig};
 use crate::engine::{
     diagnose_window, percentile, rolling_7d_baselines, slowest_tools, wall_effective,
 };
@@ -58,28 +59,66 @@ impl LiveSnapshot {
         self.providers.iter().find(|p| p.id == id)
     }
 
-    pub fn bar_title(&self) -> String {
-        let Some(st) = self.active_state() else {
-            return "idle".to_string();
-        };
-        let speed = st
-            .last_tps
-            .or(st.win5_tps)
-            .map(|v| format!("{v:.0}"))
-            .unwrap_or_else(|| "–".to_string());
-        let eff = st
-            .win5_eff
-            .map(|v| format!("{v:.0}"))
-            .unwrap_or_else(|| "–".to_string());
-
-        let alert = st.diagnosis.as_ref().and_then(|d| match d.category {
-            "healthy" => None,
-            _ => Some(d.badge),
+    /// All currently active providers (last 5m), ordered most recently active first.
+    pub fn active_providers(&self) -> Vec<&ProviderLiveState> {
+        let mut active: Vec<&ProviderLiveState> =
+            self.providers.iter().filter(|p| p.active).collect();
+        active.sort_by(|a, b| {
+            b.latest_end
+                .partial_cmp(&a.latest_end)
+                .unwrap_or(std::cmp::Ordering::Equal)
         });
+        active
+    }
 
-        match alert {
-            Some(dot) => format!("{dot} {speed} · {eff}"),
-            None => format!("{speed} · {eff}"),
+    pub fn bar_title(&self) -> String {
+        self.bar_title_for(&TokPulseConfig::default())
+    }
+
+    pub fn bar_title_for(&self, cfg: &TokPulseConfig) -> String {
+        let active = self.active_providers();
+        if active.is_empty() {
+            return "idle".to_string();
+        }
+        if cfg.multi_model_bar && active.len() >= 2 {
+            let s1 = active[0]
+                .win5_tps
+                .or(active[0].last_tps)
+                .map(|v| format!("{v:.0}"))
+                .unwrap_or_else(|| "–".to_string());
+            let s2 = active[1]
+                .win5_tps
+                .or(active[1].last_tps)
+                .map(|v| format!("{v:.0}"))
+                .unwrap_or_else(|| "–".to_string());
+            if active.len() > 2 {
+                return format!("{s1} | {s2} +{}", active.len() - 2);
+            }
+            return format!("{s1} | {s2}");
+        }
+
+        let st = active[0];
+        let speed = st
+            .win5_tps
+            .or(st.last_tps)
+            .map(|v| format!("{v:.0}"))
+            .unwrap_or_else(|| "–".to_string());
+        match cfg.bar_format {
+            BarFormat::CleanTps => format!("{speed} t/s"),
+            BarFormat::OutPrompt => {
+                if let Some(p) = st.prompt_tps_med {
+                    format!("{speed} · {:.0}k/s", p / 1e3)
+                } else {
+                    format!("{speed} t/s")
+                }
+            }
+            BarFormat::OutEff => {
+                let eff = st
+                    .win5_eff
+                    .map(|v| format!("{v:.0}"))
+                    .unwrap_or_else(|| "–".to_string());
+                format!("{speed} out · {eff} eff")
+            }
         }
     }
 

@@ -1,10 +1,11 @@
+use crate::config::{load_config, TokPulseConfig};
 use crate::live::{
     collect_live_snapshot, compute_all_baselines, fmt_tokens, LiveSnapshot, ProviderLiveState,
 };
 use crate::model::ProviderId;
 use crate::providers::collect_provider;
 use crate::report;
-use serde::{Deserialize, Serialize};
+use crate::settings::spawn_settings_server;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,66 +16,56 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder};
 #[cfg(target_os = "macos")]
 use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
 use tray_icon::menu::{
-    CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
+    Icon as MenuIcon, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
 };
-use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+use tray_icon::{Icon as TrayIconImg, TrayIcon, TrayIconBuilder};
 
 #[derive(Debug)]
 enum UserEvent {
     Snapshot(LiveSnapshot),
+    ConfigChanged(TokPulseConfig),
     MenuAction(String),
 }
 
 const ID_OPEN_COMPARE: &str = "open_compare";
 const ID_REFRESH_ALL: &str = "refresh_all";
-const ID_TOGGLE_COLOR: &str = "toggle_color";
+const ID_OPEN_SETTINGS: &str = "open_settings";
 const ID_QUIT: &str = "quit";
 
-fn default_true() -> bool {
-    true
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HealthLevel {
+    Healthy,
+    Tools,
+    Queue,
+    Slow,
+    Thinking,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct TrayConfig {
-    #[serde(default = "default_true")]
-    colorful_icon: bool,
-}
-
-impl Default for TrayConfig {
-    fn default() -> Self {
-        Self {
-            colorful_icon: true,
-        }
+fn health_of(p: &ProviderLiveState) -> Option<HealthLevel> {
+    if !p.active {
+        return None;
     }
+    let cat = p
+        .diagnosis
+        .as_ref()
+        .map(|d| d.category)
+        .unwrap_or("healthy");
+    Some(match cat {
+        "model_slow" => HealthLevel::Slow,
+        "tools_harness" => HealthLevel::Tools,
+        "cache_miss_prefill" | "provider_queue" | "compaction_soon" => HealthLevel::Queue,
+        "thinking_heavy" => HealthLevel::Thinking,
+        _ => HealthLevel::Healthy,
+    })
 }
 
-fn config_path() -> PathBuf {
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".tokpulse")
-        .join("config.json")
-}
-
-fn load_config() -> TrayConfig {
-    let p = config_path();
-    std::fs::read_to_string(&p)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
-}
-
-fn save_config(cfg: &TrayConfig) {
-    let p = config_path();
-    if let Some(parent) = p.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(json) = serde_json::to_string_pretty(cfg) {
-        let _ = std::fs::write(&p, json);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600));
-        }
+fn health_rgb(level: HealthLevel) -> (u8, u8, u8) {
+    match level {
+        HealthLevel::Healthy => (34, 197, 94),   // Emerald green
+        HealthLevel::Tools => (234, 179, 8),     // Amber yellow
+        HealthLevel::Queue => (249, 115, 22),    // Vivid orange
+        HealthLevel::Slow => (239, 68, 68),      // Alert red
+        HealthLevel::Thinking => (168, 85, 247), // Purple
     }
 }
 
@@ -104,60 +95,65 @@ fn regenerate_reports() -> PathBuf {
     dir
 }
 
-/// Render a crisp 32x32 RGBA brand icon for a provider (or idle pulse).
-/// Supports both vibrant colorful brand icons and native monochrome template icons.
-fn render_icon(provider: Option<ProviderId>, colorful: bool) -> Icon {
-    const N: usize = 32;
-    let mut rgba = vec![0u8; N * N * 4];
-
-    for y in 0..N {
-        for x in 0..N {
-            // Normalized coords in [-1, 1]
-            let nx = (x as f32 + 0.5) / (N as f32) * 2.0 - 1.0;
-            let ny = (y as f32 + 0.5) / (N as f32) * 2.0 - 1.0;
+/// Rasterize a single brand glyph (+ optional bottom-right health dot) into an RGBA buffer
+/// at pixel offset `(ox, oy)` within a canvas of width `canvas_w` and height `canvas_h`.
+#[allow(clippy::too_many_arguments)]
+fn draw_brand_glyph(
+    rgba: &mut [u8],
+    canvas_w: usize,
+    ox: usize,
+    oy: usize,
+    size: usize,
+    provider: Option<ProviderId>,
+    health: Option<HealthLevel>,
+    colorful: bool,
+    show_health: bool,
+) {
+    for ly in 0..size {
+        for lx in 0..size {
+            let nx = (lx as f32 + 0.5) / (size as f32) * 2.0 - 1.0;
+            let ny = (ly as f32 + 0.5) / (size as f32) * 2.0 - 1.0;
             let t = ((nx + ny) * 0.25 + 0.5).clamp(0.0, 1.0);
 
-            let (r, g, b): (u8, u8, u8) = if !colorful {
+            let (mut r, mut g, mut b): (u8, u8, u8) = if !colorful {
                 if cfg!(target_os = "macos") {
-                    (0, 0, 0) // Pure black template; macOS auto-tints for light/dark bar
+                    (0, 0, 0)
                 } else {
                     (230, 234, 240)
                 }
             } else {
                 match provider {
-                    Some(ProviderId::Claude) => (224, 118, 82), // Warm Anthropic terracotta
+                    Some(ProviderId::Claude) => (212, 102, 62), // High-contrast Anthropic terracotta
                     Some(ProviderId::Gemini) => (
-                        lerp_u8(66, 168, t), // Google blue -> vivid purple sparkle
-                        lerp_u8(133, 85, t),
-                        lerp_u8(244, 247, t),
+                        lerp_u8(52, 160, t), // Vibrant blue -> purple sparkle
+                        lerp_u8(120, 82, t),
+                        lerp_u8(242, 244, t),
                     ),
-                    Some(ProviderId::Codex) => (16, 185, 129), // Emerald green
+                    Some(ProviderId::Codex) => (12, 166, 114), // Crisp emerald
                     Some(ProviderId::Kimi) => (
-                        lerp_u8(37, 56, t), // Cobalt -> cyan blue
-                        lerp_u8(99, 189, t),
-                        lerp_u8(235, 248, t),
+                        lerp_u8(37, 56, t), // Cobalt -> sky
+                        lerp_u8(99, 178, t),
+                        lerp_u8(235, 246, t),
                     ),
                     Some(ProviderId::ZCode) => (
-                        lerp_u8(99, 168, t), // Indigo -> violet
-                        lerp_u8(102, 85, t),
-                        lerp_u8(241, 247, t),
+                        lerp_u8(88, 152, t), // Indigo -> violet
+                        lerp_u8(92, 82, t),
+                        lerp_u8(236, 244, t),
                     ),
                     None => (
-                        lerp_u8(34, 16, t), // Cyan -> emerald pulse
-                        lerp_u8(211, 185, t),
-                        lerp_u8(238, 129, t),
+                        lerp_u8(14, 16, t), // Deep sky -> emerald pulse
+                        lerp_u8(165, 185, t),
+                        lerp_u8(233, 129, t),
                     ),
                 }
             };
 
-            let alpha = match provider {
+            let mut alpha = match provider {
                 Some(ProviderId::Gemini) => {
-                    // 4-point sparkle star: |x|^0.55 + |y|^0.55 <= 0.88^0.55
                     let d = nx.abs().powf(0.55) + ny.abs().powf(0.55);
                     smoothstep(0.96, 0.84, d)
                 }
                 Some(ProviderId::Claude) => {
-                    // 8-ray starburst
                     let rad = (nx * nx + ny * ny).sqrt();
                     let ang = ny.atan2(nx);
                     let rays = (ang * 4.0).cos().abs();
@@ -171,30 +167,24 @@ fn render_icon(provider: Option<ProviderId>, colorful: bool) -> Icon {
                     outer * smoothstep(0.92, 0.82, rad)
                 }
                 Some(ProviderId::Codex) => {
-                    // Hexagon ring
                     let ax = nx.abs();
                     let ay = ny.abs();
-                    let hex = (ax * 0.866025 + ay * 0.5).max(ay);
-                    let outer = smoothstep(0.88, 0.78, hex);
-                    let inner = smoothstep(0.42, 0.52, hex);
-                    outer * inner
+                    let hex = (ax * 0.866_025 + ay * 0.5).max(ay);
+                    smoothstep(0.88, 0.78, hex) * smoothstep(0.42, 0.52, hex)
                 }
                 Some(ProviderId::Kimi) => {
-                    // Bold geometric K
                     let vert = box_alpha(nx, ny, -0.58, -0.28, -0.78, 0.78);
                     let upper = seg_alpha(nx, ny, -0.32, 0.02, 0.56, -0.74, 0.15);
                     let lower = seg_alpha(nx, ny, -0.22, -0.06, 0.58, 0.76, 0.15);
                     vert.max(upper).max(lower)
                 }
                 Some(ProviderId::ZCode) => {
-                    // Bold geometric Z
                     let top = box_alpha(nx, ny, -0.62, 0.62, -0.76, -0.48);
                     let bot = box_alpha(nx, ny, -0.62, 0.62, 0.48, 0.76);
                     let diag = seg_alpha(nx, ny, 0.54, -0.58, -0.54, 0.58, 0.15);
                     top.max(bot).max(diag)
                 }
                 None => {
-                    // Heartbeat / pulse wave
                     let s1 = seg_alpha(nx, ny, -0.82, 0.08, -0.38, 0.08, 0.11);
                     let s2 = seg_alpha(nx, ny, -0.38, 0.08, -0.14, -0.66, 0.11);
                     let s3 = seg_alpha(nx, ny, -0.14, -0.66, 0.16, 0.66, 0.11);
@@ -204,15 +194,115 @@ fn render_icon(provider: Option<ProviderId>, colorful: bool) -> Icon {
                 }
             };
 
-            let idx = (y * N + x) * 4;
+            // Composite crisp health status badge in bottom-right corner
+            if show_health {
+                if let Some(hl) = health {
+                    let dx = nx - 0.60;
+                    let dy = ny - 0.60;
+                    let dist = (dx * dx + dy * dy).sqrt();
+                    let dot_r = 0.27;
+                    let halo_r = 0.40;
+                    if dist < halo_r {
+                        if dist <= dot_r + 0.04 {
+                            let dot_a = smoothstep(dot_r + 0.05, dot_r - 0.04, dist);
+                            let (hr, hg, hb) = health_rgb(hl);
+                            r = hr;
+                            g = hg;
+                            b = hb;
+                            alpha = dot_a;
+                        } else {
+                            // Clear halo ring so badge separates cleanly from brand glyph
+                            let cut = smoothstep(halo_r - 0.06, halo_r, dist);
+                            alpha *= cut;
+                        }
+                    }
+                }
+            }
+
+            let px = ox + lx;
+            let py = oy + ly;
+            let idx = (py * canvas_w + px) * 4;
             rgba[idx] = r;
             rgba[idx + 1] = g;
             rgba[idx + 2] = b;
             rgba[idx + 3] = (alpha.clamp(0.0, 1.0) * 255.0) as u8;
         }
     }
+}
 
-    Icon::from_rgba(rgba, N as u32, N as u32).expect("valid 32x32 RGBA icon")
+fn render_menu_icon(
+    provider: ProviderId,
+    health: Option<HealthLevel>,
+    cfg: &TokPulseConfig,
+) -> MenuIcon {
+    const N: usize = 32;
+    let mut rgba = vec![0u8; N * N * 4];
+    draw_brand_glyph(
+        &mut rgba,
+        N,
+        0,
+        0,
+        N,
+        Some(provider),
+        health,
+        cfg.colorful_icons,
+        cfg.show_health_badge,
+    );
+    MenuIcon::from_rgba(rgba, N as u32, N as u32).expect("valid 32x32 menu icon")
+}
+
+/// Renders the menu bar icon — either a single 32×32 brand icon (with health badge),
+/// or a crisp 68×32 side-by-side dual icon when 2+ models are active concurrently.
+fn render_tray_icon(snap: &LiveSnapshot, cfg: &TokPulseConfig) -> TrayIconImg {
+    let active = snap.active_providers();
+    if cfg.multi_model_bar && active.len() >= 2 {
+        const H: usize = 32;
+        const W: usize = 68; // 32 + 4px gap + 32
+        let mut rgba = vec![0u8; W * H * 4];
+        draw_brand_glyph(
+            &mut rgba,
+            W,
+            0,
+            0,
+            H,
+            Some(active[0].id),
+            health_of(active[0]),
+            cfg.colorful_icons,
+            cfg.show_health_badge,
+        );
+        draw_brand_glyph(
+            &mut rgba,
+            W,
+            36,
+            0,
+            H,
+            Some(active[1].id),
+            health_of(active[1]),
+            cfg.colorful_icons,
+            cfg.show_health_badge,
+        );
+        return TrayIconImg::from_rgba(rgba, W as u32, H as u32).expect("valid 68x32 dual icon");
+    }
+
+    const N: usize = 32;
+    let mut rgba = vec![0u8; N * N * 4];
+    let (prov, hl) = if let Some(st) = active.first() {
+        (Some(st.id), health_of(st))
+    } else {
+        (None, None)
+    };
+    draw_brand_glyph(
+        &mut rgba,
+        N,
+        0,
+        0,
+        N,
+        prov,
+        hl,
+        cfg.colorful_icons,
+        cfg.show_health_badge,
+    );
+    TrayIconImg::from_rgba(rgba, N as u32, N as u32).expect("valid 32x32 tray icon")
 }
 
 fn lerp_u8(a: u8, b: u8, t: f32) -> u8 {
@@ -250,13 +340,13 @@ fn seg_alpha(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32, radius: f32) 
     smoothstep(radius + 0.06, radius - 0.04, d)
 }
 
-fn provider_row_label(p: &ProviderLiveState, is_primary: bool) -> String {
-    let mark = if is_primary { "● " } else { "  " };
+/// Clean, pixel-aligned provider label (icon is attached natively via `Submenu::set_icon`).
+fn provider_row_label(p: &ProviderLiveState) -> String {
     if p.active {
         let spd = p
-            .last_tps
-            .or(p.win5_tps)
-            .map(|v| format!("{v:.0}"))
+            .win5_tps
+            .or(p.last_tps)
+            .map(|v| format!("{v:.0} t/s"))
             .unwrap_or_else(|| "–".into());
         let eff = p
             .win5_eff
@@ -266,51 +356,50 @@ fn provider_row_label(p: &ProviderLiveState, is_primary: bool) -> String {
             .prompt_tps_med
             .map(|v| format!(" · {:.0}k/s", v / 1e3))
             .unwrap_or_default();
-        format!(
-            "{mark}{} {} — {spd} · {eff}{pr}",
-            p.id.glyph(),
-            p.id.display_name()
-        )
+        format!("{}  —  {spd} · {eff}{pr}", p.id.display_name())
     } else if let Some(b) = p.base_7d {
-        format!(
-            "{mark}{} {} — idle ({b:.0} 7d base)",
-            p.id.glyph(),
-            p.id.display_name()
-        )
+        format!("{}  —  idle ({b:.0} 7d)", p.id.display_name())
     } else {
-        format!("{mark}{} {} — idle", p.id.glyph(), p.id.display_name())
+        format!("{}  —  idle", p.id.display_name())
     }
 }
 
-fn build_menu(snap: &LiveSnapshot, refreshing: bool, colorful: bool) -> Menu {
+fn build_menu(snap: &LiveSnapshot, refreshing: bool, cfg: &TokPulseConfig) -> Menu {
     let menu = Menu::new();
 
-    // 1. Top Bottleneck Diagnosis verdict
-    if let Some(st) = snap.active_state() {
+    // 1. Top Bottleneck Diagnosis verdict (prioritize most severe active provider)
+    let active = snap.active_providers();
+    if let Some(st) = active
+        .iter()
+        .find(|p| matches!(health_of(p), Some(HealthLevel::Slow)))
+        .or_else(|| {
+            active
+                .iter()
+                .find(|p| matches!(health_of(p), Some(HealthLevel::Queue | HealthLevel::Tools)))
+        })
+        .or_else(|| active.first())
+    {
         if let Some(diag) = &st.diagnosis {
             let h = MenuItem::new(format!("{} {}", diag.badge, diag.headline), false, None);
-            let d = MenuItem::new(format!("    {}", diag.detail), false, None);
+            let d = MenuItem::new(format!("     {}", diag.detail), false, None);
             let _ = menu.append(&h);
             let _ = menu.append(&d);
         } else {
-            let h = MenuItem::new(
-                format!("{} {} active", st.id.glyph(), st.id.display_name()),
-                false,
-                None,
-            );
+            let h = MenuItem::new(format!("{} active", st.id.display_name()), false, None);
             let _ = menu.append(&h);
         }
     } else {
-        let h = MenuItem::new("⚡ All agents idle (last 5m)", false, None);
+        let h = MenuItem::new("All agents idle (last 5m)", false, None);
         let _ = menu.append(&h);
     }
 
     let _ = menu.append(&PredefinedMenuItem::separator());
 
-    // 2. Grouped Provider Submenus
+    // 2. Grouped Provider Submenus with native fixed-width RGBA icons + health badges
     for p in &snap.providers {
-        let is_primary = snap.active_provider == Some(p.id);
-        let sub = Submenu::new(provider_row_label(p, is_primary), true);
+        let sub = Submenu::new(provider_row_label(p), true);
+        let icon = render_menu_icon(p.id, health_of(p), cfg);
+        sub.set_icon(Some(icon));
 
         if let Some(diag) = &p.diagnosis {
             let _ = sub.append(&MenuItem::new(
@@ -320,7 +409,6 @@ fn build_menu(snap: &LiveSnapshot, refreshing: bool, colorful: bool) -> Menu {
             ));
         }
 
-        // 5-min TTFT / Cache / Context line
         let mut meta = Vec::new();
         if let Some(tt) = p.ttft_med {
             meta.push(format!("TTFT {tt:.2}s"));
@@ -344,7 +432,6 @@ fn build_menu(snap: &LiveSnapshot, refreshing: bool, colorful: bool) -> Menu {
             let _ = sub.append(&MenuItem::new(meta.join(" · "), false, None));
         }
 
-        // 30-min Burn
         if p.burn30_tokens > 0 {
             let _ = sub.append(&MenuItem::new(
                 format!(
@@ -357,7 +444,6 @@ fn build_menu(snap: &LiveSnapshot, refreshing: bool, colorful: bool) -> Menu {
             ));
         }
 
-        // Slowest tools (5m)
         if !p.slowest_tools.is_empty() {
             let tools_str: Vec<String> = p
                 .slowest_tools
@@ -371,7 +457,6 @@ fn build_menu(snap: &LiveSnapshot, refreshing: bool, colorful: bool) -> Menu {
             ));
         }
 
-        // Last 5 requests
         if !p.last_reqs.is_empty() {
             let _ = sub.append(&PredefinedMenuItem::separator());
             let _ = sub.append(&MenuItem::new("Recent requests:", false, None));
@@ -425,7 +510,7 @@ fn build_menu(snap: &LiveSnapshot, refreshing: bool, colorful: bool) -> Menu {
     };
     let _ = menu.append(&MenuItem::new(burn_line, false, None));
 
-    // 4. Actions
+    // 4. Clean Actions (all customization lives in Settings…)
     let _ = menu.append(&PredefinedMenuItem::separator());
     let _ = menu.append(&MenuItem::with_id(
         MenuId::new(ID_OPEN_COMPARE),
@@ -434,9 +519,9 @@ fn build_menu(snap: &LiveSnapshot, refreshing: bool, colorful: bool) -> Menu {
         None,
     ));
     let refresh_label = if refreshing {
-        "Refreshing Reports & 7d Baselines…"
+        "Refreshing Reports && 7d Baselines…"
     } else {
-        "Refresh Reports & 7d Baselines"
+        "Refresh Reports && 7d Baselines"
     };
     let _ = menu.append(&MenuItem::with_id(
         MenuId::new(ID_REFRESH_ALL),
@@ -445,14 +530,12 @@ fn build_menu(snap: &LiveSnapshot, refreshing: bool, colorful: bool) -> Menu {
         None,
     ));
     let _ = menu.append(&PredefinedMenuItem::separator());
-    let _ = menu.append(&CheckMenuItem::with_id(
-        MenuId::new(ID_TOGGLE_COLOR),
-        "Colorful Menu Bar Icon",
+    let _ = menu.append(&MenuItem::with_id(
+        MenuId::new(ID_OPEN_SETTINGS),
+        "Settings…",
         true,
-        colorful,
         None,
     ));
-    let _ = menu.append(&PredefinedMenuItem::separator());
     let _ = menu.append(&MenuItem::with_id(
         MenuId::new(ID_QUIT),
         "Quit TokPulse",
@@ -463,7 +546,28 @@ fn build_menu(snap: &LiveSnapshot, refreshing: bool, colorful: bool) -> Menu {
     menu
 }
 
-pub fn run_tray(poll_secs: u64) {
+fn apply_tray_state(
+    tray_icon: &TrayIcon,
+    snap: &LiveSnapshot,
+    cfg: &TokPulseConfig,
+    refreshing: bool,
+) {
+    let icon = render_tray_icon(snap, cfg);
+    let _ = tray_icon.set_icon(Some(icon));
+    #[cfg(target_os = "macos")]
+    {
+        // Only use monochrome template tinting when colorful icons AND health badge are off
+        let use_template =
+            !cfg.colorful_icons && !(cfg.show_health_badge && snap.active_provider.is_some());
+        tray_icon.set_icon_as_template(use_template);
+        tray_icon.set_title(Some(snap.bar_title_for(cfg)));
+    }
+    let _ = tray_icon.set_tooltip(Some(snap.tooltip()));
+    let menu = build_menu(snap, refreshing, cfg);
+    tray_icon.set_menu(Some(Box::new(menu)));
+}
+
+pub fn run_tray(poll_secs_override: Option<u64>) {
     #[allow(unused_mut)]
     let mut event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
 
@@ -472,26 +576,31 @@ pub fn run_tray(poll_secs: u64) {
 
     let proxy = event_loop.create_proxy();
 
-    // Forward menu clicks to the event loop
     let menu_proxy = proxy.clone();
     MenuEvent::set_event_handler(Some(move |ev: MenuEvent| {
         let _ = menu_proxy.send_event(UserEvent::MenuAction(ev.id.0));
     }));
 
+    let mut initial_cfg = load_config();
+    if let Some(p) = poll_secs_override {
+        initial_cfg.poll_secs = p.clamp(1, 30);
+    }
+    let cfg_shared = Arc::new(RwLock::new(initial_cfg.clone()));
+
     let baselines: Arc<RwLock<HashMap<ProviderId, HashMap<String, f64>>>> =
         Arc::new(RwLock::new(HashMap::new()));
     let refreshing = Arc::new(AtomicBool::new(false));
 
-    let mut cfg = load_config();
+    // Loopback-only Settings server (started lazily on first Settings… click)
+    let settings_url: Arc<RwLock<Option<String>>> = Arc::new(RwLock::new(None));
 
-    // Initial fast snapshot so tray appears immediately
     let initial_snap = {
         let b = baselines.read().unwrap();
         collect_live_snapshot(&b)
     };
 
-    let initial_menu = build_menu(&initial_snap, false, cfg.colorful_icon);
-    let icon = render_icon(initial_snap.active_provider, cfg.colorful_icon);
+    let initial_menu = build_menu(&initial_snap, false, &initial_cfg);
+    let icon = render_tray_icon(&initial_snap, &initial_cfg);
 
     let mut builder = TrayIconBuilder::new()
         .with_menu(Box::new(initial_menu))
@@ -500,18 +609,20 @@ pub fn run_tray(poll_secs: u64) {
 
     #[cfg(target_os = "macos")]
     {
+        let use_template = !initial_cfg.colorful_icons
+            && !(initial_cfg.show_health_badge && initial_snap.active_provider.is_some());
         builder = builder
-            .with_icon_as_template(!cfg.colorful_icon)
-            .with_title(initial_snap.bar_title());
+            .with_icon_as_template(use_template)
+            .with_title(initial_snap.bar_title_for(&initial_cfg));
     }
 
     let tray_icon: TrayIcon = builder.build().expect("failed to create system tray icon");
 
-    // Background polling thread: fast recent poll every `poll_secs`, full 7d baseline every 15 min
+    // Background polling thread
     let bg_baselines = Arc::clone(&baselines);
+    let bg_cfg = Arc::clone(&cfg_shared);
     let bg_proxy = proxy.clone();
     std::thread::spawn(move || {
-        // Compute initial 7d baselines right away in background
         let computed = compute_all_baselines();
         {
             let mut w = bg_baselines.write().unwrap();
@@ -536,50 +647,47 @@ pub fn run_tray(poll_secs: u64) {
             if bg_proxy.send_event(UserEvent::Snapshot(snap)).is_err() {
                 break;
             }
-            std::thread::sleep(Duration::from_secs(poll_secs.max(1)));
+            let sleep_s = bg_cfg.read().unwrap().poll_secs.max(1);
+            std::thread::sleep(Duration::from_secs(sleep_s));
         }
     });
 
-    let mut last_provider = initial_snap.active_provider;
     let mut latest_snap = initial_snap;
+    let mut cfg = initial_cfg;
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
 
         match event {
             Event::UserEvent(UserEvent::Snapshot(snap)) => {
-                if snap.active_provider != last_provider {
-                    let _ = tray_icon
-                        .set_icon(Some(render_icon(snap.active_provider, cfg.colorful_icon)));
-                    #[cfg(target_os = "macos")]
-                    tray_icon.set_icon_as_template(!cfg.colorful_icon);
-                    last_provider = snap.active_provider;
-                }
-                #[cfg(target_os = "macos")]
-                tray_icon.set_title(Some(snap.bar_title()));
-                let _ = tray_icon.set_tooltip(Some(snap.tooltip()));
-                let menu = build_menu(&snap, refreshing.load(Ordering::Relaxed), cfg.colorful_icon);
-                tray_icon.set_menu(Some(Box::new(menu)));
+                apply_tray_state(&tray_icon, &snap, &cfg, refreshing.load(Ordering::Relaxed));
                 latest_snap = snap;
+            }
+            Event::UserEvent(UserEvent::ConfigChanged(next_cfg)) => {
+                cfg = next_cfg;
+                apply_tray_state(
+                    &tray_icon,
+                    &latest_snap,
+                    &cfg,
+                    refreshing.load(Ordering::Relaxed),
+                );
             }
             Event::UserEvent(UserEvent::MenuAction(id)) => {
                 if id == ID_QUIT {
                     *control_flow = ControlFlow::Exit;
-                } else if id == ID_TOGGLE_COLOR {
-                    cfg.colorful_icon = !cfg.colorful_icon;
-                    save_config(&cfg);
-                    let _ = tray_icon.set_icon(Some(render_icon(
-                        latest_snap.active_provider,
-                        cfg.colorful_icon,
-                    )));
-                    #[cfg(target_os = "macos")]
-                    tray_icon.set_icon_as_template(!cfg.colorful_icon);
-                    let menu = build_menu(
-                        &latest_snap,
-                        refreshing.load(Ordering::Relaxed),
-                        cfg.colorful_icon,
-                    );
-                    tray_icon.set_menu(Some(Box::new(menu)));
+                } else if id == ID_OPEN_SETTINGS {
+                    let mut url_guard = settings_url.write().unwrap();
+                    if url_guard.is_none() {
+                        let p_clone = proxy.clone();
+                        *url_guard = spawn_settings_server(Arc::clone(&cfg_shared), move |next| {
+                            let _ = p_clone.send_event(UserEvent::ConfigChanged(next));
+                        });
+                    }
+                    if let Some(url) = url_guard.clone() {
+                        std::thread::spawn(move || {
+                            let _ = open::that(&url);
+                        });
+                    }
                 } else if id == ID_OPEN_COMPARE {
                     std::thread::spawn(|| {
                         let cmp = report_dir().join("compare.html");
@@ -598,8 +706,7 @@ pub fn run_tray(poll_secs: u64) {
                         let _ = open::that(&p);
                     });
                 } else if id == ID_REFRESH_ALL && !refreshing.swap(true, Ordering::Relaxed) {
-                    let menu = build_menu(&latest_snap, true, cfg.colorful_icon);
-                    tray_icon.set_menu(Some(Box::new(menu)));
+                    apply_tray_state(&tray_icon, &latest_snap, &cfg, true);
                     let b_arc = Arc::clone(&baselines);
                     let r_arc = Arc::clone(&refreshing);
                     let p_clone = proxy.clone();

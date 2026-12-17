@@ -1,9 +1,11 @@
 mod autostart;
+mod config;
 mod engine;
 mod live;
 mod model;
 mod providers;
 mod report;
+mod settings;
 mod tray;
 mod watch;
 
@@ -47,9 +49,9 @@ enum Commands {
     },
     /// Run the cross-platform system tray / menu bar daemon
     Tray {
-        /// Live polling interval in seconds (default: 3)
-        #[arg(long, default_value_t = 3)]
-        poll_secs: u64,
+        /// Optional live polling interval override in seconds (defaults to ~/.tokpulse/config.json)
+        #[arg(long)]
+        poll_secs: Option<u64>,
     },
     /// Live terminal monitor (or Waybar JSON output)
     Watch {
