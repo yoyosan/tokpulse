@@ -323,36 +323,68 @@
     }
 
     async function setVal(key, val) {
+      const prev = cfg[key];
       cfg[key] = val;
       syncUI();
-      await fetch(`/api/config?token=${TOKEN}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(cfg),
-      });
-      showToast('✓ Applied live');
+      try {
+        const r = await fetch(`/api/config?token=${TOKEN}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cfg),
+        });
+        if (!r.ok) {
+          const err = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+          cfg[key] = prev;
+          syncUI();
+          showToast(`✗ Save failed: ${err.error || r.status}`);
+          return;
+        }
+        showToast('✓ Applied live');
+      } catch (e) {
+        cfg[key] = prev;
+        syncUI();
+        showToast(`✗ Save failed: ${e.message}`);
+      }
     }
 
     async function exportCsv() {
       const r = await fetch(`/api/warehouse/export?token=${TOKEN}`, { method: 'POST' });
-      const d = await r.json();
-      showToast(`✓ Exported ${d.rows} rows to CSV`);
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        showToast(`✗ Export failed: ${d.error || r.status}`);
+        return;
+      }
+      showToast(`✓ Exported ${d.rows} rows to ${d.path}`);
     }
 
     async function vacuumDb() {
       const r = await fetch(`/api/warehouse/vacuum?token=${TOKEN}`, { method: 'POST' });
-      renderWarehouse(await r.json());
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        showToast(`✗ Compact failed: ${d.error || r.status}`);
+        return;
+      }
+      renderWarehouse(d);
       showToast('✓ Database compacted');
     }
 
     async function openPricing() {
-      await fetch(`/api/pricing/open?token=${TOKEN}`, { method: 'POST' });
+      const r = await fetch(`/api/pricing/open?token=${TOKEN}`, { method: 'POST' });
+      if (!r.ok) {
+        showToast(`✗ Failed to open pricing.toml (HTTP ${r.status})`);
+        return;
+      }
       showToast('✓ Opened pricing.toml');
     }
 
     async function reloadPricing() {
-      await fetch(`/api/pricing/reload?token=${TOKEN}`, { method: 'POST' });
-      showToast('✓ Pricing rules reloaded');
+      const r = await fetch(`/api/pricing/reload?token=${TOKEN}`, { method: 'POST' });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        showToast(`✗ Pricing error: ${d.error || r.status}`);
+        return;
+      }
+      showToast(`✓ Loaded ${d.rules ?? 0} pricing rules`);
     }
 
     load();

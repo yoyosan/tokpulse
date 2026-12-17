@@ -29,6 +29,23 @@ pub fn run_autostart(action: AutostartAction) -> Result<(), String> {
     }
 }
 
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+#[cfg(target_os = "linux")]
+fn systemd_quote(s: &str) -> String {
+    let escaped = s
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('%', "%%");
+    format!("\"{escaped}\"")
+}
+
 #[cfg(target_os = "macos")]
 fn macos_autostart(action: AutostartAction) -> Result<(), String> {
     let home = dirs::home_dir().ok_or("could not resolve home directory")?;
@@ -58,7 +75,10 @@ fn macos_autostart(action: AutostartAction) -> Result<(), String> {
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
-    <true/>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
     <key>StandardOutPath</key>
     <string>{}</string>
     <key>StandardErrorPath</key>
@@ -66,9 +86,9 @@ fn macos_autostart(action: AutostartAction) -> Result<(), String> {
 </dict>
 </plist>
 "#,
-                exe.display(),
-                log_dir.join("tokpulse.log").display(),
-                log_dir.join("tokpulse.err.log").display()
+                xml_escape(&exe.display().to_string()),
+                xml_escape(&log_dir.join("tokpulse.log").display().to_string()),
+                xml_escape(&log_dir.join("tokpulse.err.log").display().to_string())
             );
 
             std::fs::write(&plist_path, plist).map_err(|e| e.to_string())?;
@@ -128,16 +148,24 @@ fn linux_autostart(action: AutostartAction) -> Result<(), String> {
             let exe = current_exe_path()?;
             std::fs::create_dir_all(&unit_dir).map_err(|e| e.to_string())?;
             let unit = format!(
-                "[Unit]\nDescription=TokPulse AI Throughput Monitor\nAfter=graphical-session.target\n\n[Service]\nExecStart={} tray\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n",
-                exe.display()
+                "[Unit]\nDescription=TokPulse AI Throughput Monitor\nAfter=graphical-session.target\n\n[Service]\nExecStart={} tray\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=graphical-session.target\n",
+                systemd_quote(&exe.display().to_string())
             );
             std::fs::write(&unit_path, unit).map_err(|e| e.to_string())?;
-            let _ = Command::new("systemctl")
+            let reload = Command::new("systemctl")
                 .args(["--user", "daemon-reload"])
-                .status();
-            let _ = Command::new("systemctl")
+                .status()
+                .map_err(|e| format!("failed to run systemctl: {e}"))?;
+            if !reload.success() {
+                return Err(format!("systemctl daemon-reload failed with {reload}"));
+            }
+            let enable = Command::new("systemctl")
                 .args(["--user", "enable", "--now", "tokpulse.service"])
-                .status();
+                .status()
+                .map_err(|e| format!("failed to run systemctl: {e}"))?;
+            if !enable.success() {
+                return Err(format!("systemctl enable failed with {enable}"));
+            }
             println!("Installed systemd user unit: {}", unit_path.display());
             Ok(())
         }
@@ -187,9 +215,13 @@ fn windows_autostart(action: AutostartAction) -> Result<(), String> {
             Ok(())
         }
         AutostartAction::Uninstall => {
-            let _ = Command::new("reg")
+            let status = Command::new("reg")
                 .args(["delete", key, "/v", name, "/f"])
-                .status();
+                .status()
+                .map_err(|e| format!("failed to run reg.exe: {e}"))?;
+            if !status.success() {
+                return Err(format!("reg delete failed with {status}"));
+            }
             println!("Removed Windows Startup registry entry: {name}");
             Ok(())
         }

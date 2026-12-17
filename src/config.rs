@@ -86,19 +86,29 @@ pub fn load_config() -> TokPulseConfig {
         .unwrap_or_default()
 }
 
-pub fn save_config(cfg: &TokPulseConfig) {
+pub fn save_config(cfg: &TokPulseConfig) -> Result<(), String> {
     let p = config_path();
     if let Some(parent) = p.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(json) = serde_json::to_string_pretty(cfg) {
-        let _ = std::fs::write(&p, json);
+        std::fs::create_dir_all(parent).map_err(|e| format!("create config dir: {e}"))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600));
+            let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
         }
     }
+    let json = serde_json::to_string_pretty(cfg).map_err(|e| format!("serialize config: {e}"))?;
+    let tmp = p.with_extension(format!("json.tmp.{}", std::process::id()));
+    std::fs::write(&tmp, &json).map_err(|e| format!("write config temp file: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    std::fs::rename(&tmp, &p).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("commit config file: {e}")
+    })?;
+    Ok(())
 }
 
 #[cfg(test)]

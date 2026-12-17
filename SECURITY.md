@@ -3,7 +3,7 @@
 ## Privacy & Threat Model
 TokPulse is designed to be **100% local and read-only**:
 - **Zero network requests:** TokPulse never phones home, sends telemetry, or downloads external assets.
-- **No `unsafe` Rust code:** `#![forbid(unsafe_code)]` is enforced at compile time in `Cargo.toml`.
+- **Isolated `unsafe` FFI:** `unsafe_code = "deny"` is enforced crate-wide in `Cargo.toml`, with a single scoped exception in `src/macos_menu.rs` for macOS AppKit `NSTextAttachment` icon rendering and `NSRunLoop` menu-tracking checks.
 - **Read-only agent log access:** SQLite databases are opened with `SQLITE_OPEN_READ_ONLY`; provider logs are never modified.
 - **Metadata only:** Reports and caches store numeric metrics, model IDs, tool names, and sanitized project basenames — never prompt contents, code snippets, or API keys.
 
