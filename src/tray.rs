@@ -602,6 +602,7 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
     let initial_menu = build_menu(&initial_snap, false, &initial_cfg);
     let icon = render_tray_icon(&initial_snap, &initial_cfg);
 
+    #[allow(unused_mut)]
     let mut builder = TrayIconBuilder::new()
         .with_menu(Box::new(initial_menu))
         .with_tooltip(initial_snap.tooltip())
