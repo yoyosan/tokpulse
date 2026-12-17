@@ -2,6 +2,7 @@ use crate::live::{collect_live_snapshot, compute_all_baselines, fmt_tokens, Live
 use crate::model::ProviderId;
 use crate::providers::collect_provider;
 use crate::report;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,7 +12,7 @@ use tao::event::Event;
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 #[cfg(target_os = "macos")]
 use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
-use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 #[derive(Debug)]
@@ -22,7 +23,54 @@ enum UserEvent {
 
 const ID_OPEN_COMPARE: &str = "open_compare";
 const ID_REFRESH_ALL: &str = "refresh_all";
+const ID_TOGGLE_COLOR: &str = "toggle_color";
 const ID_QUIT: &str = "quit";
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct TrayConfig {
+    #[serde(default = "default_true")]
+    colorful_icon: bool,
+}
+
+impl Default for TrayConfig {
+    fn default() -> Self {
+        Self { colorful_icon: true }
+    }
+}
+
+fn config_path() -> PathBuf {
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".tokpulse")
+        .join("config.json")
+}
+
+fn load_config() -> TrayConfig {
+    let p = config_path();
+    std::fs::read_to_string(&p)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_config(cfg: &TrayConfig) {
+    let p = config_path();
+    if let Some(parent) = p.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(cfg) {
+        let _ = std::fs::write(&p, json);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600));
+        }
+    }
+}
 
 fn report_dir() -> PathBuf {
     dirs::home_dir()
@@ -50,8 +98,9 @@ fn regenerate_reports() -> PathBuf {
     dir
 }
 
-/// Render a crisp, colorful 32x32 RGBA brand icon for a provider (or idle pulse).
-fn render_icon(provider: Option<ProviderId>) -> Icon {
+/// Render a crisp 32x32 RGBA brand icon for a provider (or idle pulse).
+/// Supports both vibrant colorful brand icons and native monochrome template icons.
+fn render_icon(provider: Option<ProviderId>, colorful: bool) -> Icon {
     const N: usize = 32;
     let mut rgba = vec![0u8; N * N * 4];
 
@@ -62,29 +111,37 @@ fn render_icon(provider: Option<ProviderId>) -> Icon {
             let ny = (y as f32 + 0.5) / (N as f32) * 2.0 - 1.0;
             let t = ((nx + ny) * 0.25 + 0.5).clamp(0.0, 1.0);
 
-            let (r, g, b): (u8, u8, u8) = match provider {
-                Some(ProviderId::Claude) => (224, 118, 82), // Warm Anthropic terracotta
-                Some(ProviderId::Gemini) => (
-                    lerp_u8(66, 168, t),  // Google blue -> vivid purple sparkle
-                    lerp_u8(133, 85, t),
-                    lerp_u8(244, 247, t),
-                ),
-                Some(ProviderId::Codex) => (16, 185, 129),  // Emerald green
-                Some(ProviderId::Kimi) => (
-                    lerp_u8(37, 56, t),   // Cobalt -> cyan blue
-                    lerp_u8(99, 189, t),
-                    lerp_u8(235, 248, t),
-                ),
-                Some(ProviderId::ZCode) => (
-                    lerp_u8(99, 168, t),  // Indigo -> violet
-                    lerp_u8(102, 85, t),
-                    lerp_u8(241, 247, t),
-                ),
-                None => (
-                    lerp_u8(34, 16, t),   // Cyan -> emerald pulse
-                    lerp_u8(211, 185, t),
-                    lerp_u8(238, 129, t),
-                ),
+            let (r, g, b): (u8, u8, u8) = if !colorful {
+                if cfg!(target_os = "macos") {
+                    (0, 0, 0) // Pure black template; macOS auto-tints for light/dark bar
+                } else {
+                    (230, 234, 240)
+                }
+            } else {
+                match provider {
+                    Some(ProviderId::Claude) => (224, 118, 82), // Warm Anthropic terracotta
+                    Some(ProviderId::Gemini) => (
+                        lerp_u8(66, 168, t),  // Google blue -> vivid purple sparkle
+                        lerp_u8(133, 85, t),
+                        lerp_u8(244, 247, t),
+                    ),
+                    Some(ProviderId::Codex) => (16, 185, 129),  // Emerald green
+                    Some(ProviderId::Kimi) => (
+                        lerp_u8(37, 56, t),   // Cobalt -> cyan blue
+                        lerp_u8(99, 189, t),
+                        lerp_u8(235, 248, t),
+                    ),
+                    Some(ProviderId::ZCode) => (
+                        lerp_u8(99, 168, t),  // Indigo -> violet
+                        lerp_u8(102, 85, t),
+                        lerp_u8(241, 247, t),
+                    ),
+                    None => (
+                        lerp_u8(34, 16, t),   // Cyan -> emerald pulse
+                        lerp_u8(211, 185, t),
+                        lerp_u8(238, 129, t),
+                    ),
+                }
             };
 
             let alpha = match provider {
@@ -209,7 +266,7 @@ fn provider_row_label(p: &ProviderLiveState, is_primary: bool) -> String {
     }
 }
 
-fn build_menu(snap: &LiveSnapshot, refreshing: bool) -> Menu {
+fn build_menu(snap: &LiveSnapshot, refreshing: bool, colorful: bool) -> Menu {
     let menu = Menu::new();
 
     // 1. Top Bottleneck Diagnosis verdict
@@ -372,6 +429,14 @@ fn build_menu(snap: &LiveSnapshot, refreshing: bool) -> Menu {
         None,
     ));
     let _ = menu.append(&PredefinedMenuItem::separator());
+    let _ = menu.append(&CheckMenuItem::with_id(
+        MenuId::new(ID_TOGGLE_COLOR),
+        "Colorful Menu Bar Icon",
+        true,
+        colorful,
+        None,
+    ));
+    let _ = menu.append(&PredefinedMenuItem::separator());
     let _ = menu.append(&MenuItem::with_id(
         MenuId::new(ID_QUIT),
         "Quit TokPulse",
@@ -401,14 +466,16 @@ pub fn run_tray(poll_secs: u64) {
         Arc::new(RwLock::new(HashMap::new()));
     let refreshing = Arc::new(AtomicBool::new(false));
 
+    let mut cfg = load_config();
+
     // Initial fast snapshot so tray appears immediately
     let initial_snap = {
         let b = baselines.read().unwrap();
         collect_live_snapshot(&b)
     };
 
-    let initial_menu = build_menu(&initial_snap, false);
-    let icon = render_icon(initial_snap.active_provider);
+    let initial_menu = build_menu(&initial_snap, false, cfg.colorful_icon);
+    let icon = render_icon(initial_snap.active_provider, cfg.colorful_icon);
 
     let mut builder = TrayIconBuilder::new()
         .with_menu(Box::new(initial_menu))
@@ -418,7 +485,7 @@ pub fn run_tray(poll_secs: u64) {
     #[cfg(target_os = "macos")]
     {
         builder = builder
-            .with_icon_as_template(false)
+            .with_icon_as_template(!cfg.colorful_icon)
             .with_title(initial_snap.bar_title());
     }
 
@@ -466,21 +533,29 @@ pub fn run_tray(poll_secs: u64) {
         match event {
             Event::UserEvent(UserEvent::Snapshot(snap)) => {
                 if snap.active_provider != last_provider {
-                    let _ = tray_icon.set_icon(Some(render_icon(snap.active_provider)));
+                    let _ = tray_icon.set_icon(Some(render_icon(snap.active_provider, cfg.colorful_icon)));
                     #[cfg(target_os = "macos")]
-                    tray_icon.set_icon_as_template(false);
+                    tray_icon.set_icon_as_template(!cfg.colorful_icon);
                     last_provider = snap.active_provider;
                 }
                 #[cfg(target_os = "macos")]
                 tray_icon.set_title(Some(snap.bar_title()));
                 let _ = tray_icon.set_tooltip(Some(snap.tooltip()));
-                let menu = build_menu(&snap, refreshing.load(Ordering::Relaxed));
+                let menu = build_menu(&snap, refreshing.load(Ordering::Relaxed), cfg.colorful_icon);
                 tray_icon.set_menu(Some(Box::new(menu)));
                 latest_snap = snap;
             }
             Event::UserEvent(UserEvent::MenuAction(id)) => {
                 if id == ID_QUIT {
                     *control_flow = ControlFlow::Exit;
+                } else if id == ID_TOGGLE_COLOR {
+                    cfg.colorful_icon = !cfg.colorful_icon;
+                    save_config(&cfg);
+                    let _ = tray_icon.set_icon(Some(render_icon(latest_snap.active_provider, cfg.colorful_icon)));
+                    #[cfg(target_os = "macos")]
+                    tray_icon.set_icon_as_template(!cfg.colorful_icon);
+                    let menu = build_menu(&latest_snap, refreshing.load(Ordering::Relaxed), cfg.colorful_icon);
+                    tray_icon.set_menu(Some(Box::new(menu)));
                 } else if id == ID_OPEN_COMPARE {
                     std::thread::spawn(|| {
                         let cmp = report_dir().join("compare.html");
@@ -500,7 +575,7 @@ pub fn run_tray(poll_secs: u64) {
                     });
                 } else if id == ID_REFRESH_ALL {
                     if !refreshing.swap(true, Ordering::Relaxed) {
-                        let menu = build_menu(&latest_snap, true);
+                        let menu = build_menu(&latest_snap, true, cfg.colorful_icon);
                         tray_icon.set_menu(Some(Box::new(menu)));
                         let b_arc = Arc::clone(&baselines);
                         let r_arc = Arc::clone(&refreshing);
