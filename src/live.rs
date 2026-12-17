@@ -120,7 +120,13 @@ pub fn compute_all_baselines() -> HashMap<ProviderId, HashMap<String, f64>> {
     ProviderId::ALL
         .par_iter()
         .map(|&id| {
-            let recs = collect_provider(id);
+            // Fast path: scan only files modified in the last 7 days first
+            let recent = collect_provider_recent(id, 7 * 86_400);
+            let recs = if recent.len() >= 5 {
+                recent
+            } else {
+                collect_provider(id)
+            };
             (id, rolling_7d_baselines(&recs))
         })
         .collect()

@@ -50,31 +50,42 @@ fn regenerate_reports() -> PathBuf {
     dir
 }
 
-/// Render a crisp 32x32 RGBA icon for a provider (or idle pulse).
-/// On macOS, template icons use pure black with alpha so macOS auto-tints for light/dark bar.
-/// On Windows/Linux, uses the provider's accent color (or bright white for idle).
+/// Render a crisp, colorful 32x32 RGBA brand icon for a provider (or idle pulse).
 fn render_icon(provider: Option<ProviderId>) -> Icon {
     const N: usize = 32;
     let mut rgba = vec![0u8; N * N * 4];
-
-    let (r, g, b): (u8, u8, u8) = if cfg!(target_os = "macos") {
-        (0, 0, 0)
-    } else {
-        match provider {
-            Some(ProviderId::Claude) => (217, 119, 87),
-            Some(ProviderId::Gemini) => (78, 140, 255),
-            Some(ProviderId::Codex) => (16, 163, 127),
-            Some(ProviderId::Kimi) => (59, 130, 246),
-            Some(ProviderId::ZCode) => (99, 102, 241),
-            None => (220, 224, 232),
-        }
-    };
 
     for y in 0..N {
         for x in 0..N {
             // Normalized coords in [-1, 1]
             let nx = (x as f32 + 0.5) / (N as f32) * 2.0 - 1.0;
             let ny = (y as f32 + 0.5) / (N as f32) * 2.0 - 1.0;
+            let t = ((nx + ny) * 0.25 + 0.5).clamp(0.0, 1.0);
+
+            let (r, g, b): (u8, u8, u8) = match provider {
+                Some(ProviderId::Claude) => (224, 118, 82), // Warm Anthropic terracotta
+                Some(ProviderId::Gemini) => (
+                    lerp_u8(66, 168, t),  // Google blue -> vivid purple sparkle
+                    lerp_u8(133, 85, t),
+                    lerp_u8(244, 247, t),
+                ),
+                Some(ProviderId::Codex) => (16, 185, 129),  // Emerald green
+                Some(ProviderId::Kimi) => (
+                    lerp_u8(37, 56, t),   // Cobalt -> cyan blue
+                    lerp_u8(99, 189, t),
+                    lerp_u8(235, 248, t),
+                ),
+                Some(ProviderId::ZCode) => (
+                    lerp_u8(99, 168, t),  // Indigo -> violet
+                    lerp_u8(102, 85, t),
+                    lerp_u8(241, 247, t),
+                ),
+                None => (
+                    lerp_u8(34, 16, t),   // Cyan -> emerald pulse
+                    lerp_u8(211, 185, t),
+                    lerp_u8(238, 129, t),
+                ),
+            };
 
             let alpha = match provider {
                 Some(ProviderId::Gemini) => {
@@ -139,6 +150,10 @@ fn render_icon(provider: Option<ProviderId>) -> Icon {
     }
 
     Icon::from_rgba(rgba, N as u32, N as u32).expect("valid 32x32 RGBA icon")
+}
+
+fn lerp_u8(a: u8, b: u8, t: f32) -> u8 {
+    (a as f32 + (b as f32 - a as f32) * t).round().clamp(0.0, 255.0) as u8
 }
 
 fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
@@ -403,7 +418,7 @@ pub fn run_tray(poll_secs: u64) {
     #[cfg(target_os = "macos")]
     {
         builder = builder
-            .with_icon_as_template(true)
+            .with_icon_as_template(false)
             .with_title(initial_snap.bar_title());
     }
 
@@ -453,7 +468,7 @@ pub fn run_tray(poll_secs: u64) {
                 if snap.active_provider != last_provider {
                     let _ = tray_icon.set_icon(Some(render_icon(snap.active_provider)));
                     #[cfg(target_os = "macos")]
-                    tray_icon.set_icon_as_template(true);
+                    tray_icon.set_icon_as_template(false);
                     last_provider = snap.active_provider;
                 }
                 #[cfg(target_os = "macos")]
