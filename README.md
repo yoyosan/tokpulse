@@ -5,7 +5,23 @@
 
 > **Is the model slow today, or is it your harness?**
 
-**TokPulse** is a **100% local, zero-telemetry**, cross-platform (**macOS, Windows, Linux**) single-binary monitor for AI coding agents. It reads your existing local agent logs (no proxy, no API keys, no network calls) and shows live token throughput, prompt-processing speed, and **exact model-vs-harness bottleneck attribution** right in your system tray, terminal, or offline HTML dashboard.
+**TokPulse** is a **100% local, zero-telemetry**, cross-platform (**macOS, Windows, Linux**) single-binary monitor and offline analytics suite for AI coding agents. It reads your existing local agent logs (no proxy, no API keys, no network calls) and gives you live token throughput, prompt-processing speed, **4-way model-vs-harness bottleneck diagnosis**, persistent SQLite history, and rich offline HTML dashboards.
+
+---
+
+## Offline HTML Dashboards & Reporting
+
+Run `tokpulse report --open` (or press **`⌘C`** in the menu bar) to generate self-contained, strictly offline HTML dashboards (Chart.js bundled, `default-src 'none'` CSP) for **every provider** plus a **unified all-providers comparison**:
+
+### All-Providers Comparison Dashboard (`compare.html`)
+Side-by-side output TPS, rolling 7-day baselines, long-reply (`≥500 tok`) speed, effective wall-clock speed, apples-to-apples **visible `chars/s`**, prompt-read tok/s, TTFT, KV-cache hit rate, model time share, and API-equivalent cost:
+
+![TokPulse All-Providers Comparison Dashboard](docs/screenshots/compare-dashboard.png)
+
+### Per-Provider Deep-Dive Report (`claude.html`, `gemini.html`, `codex.html`, …)
+KPI summary cards, daily per-model output TPS with 10th–90th percentile bands & effective-speed overlay, daily prompt-processing speed & TTFT (`med` + `p90`), day-of-week × hour-of-day speed heatmap, and long-reply scatter plots:
+
+![TokPulse Per-Provider Throughput & Prompt-Processing Report](docs/screenshots/provider-dashboard.png)
 
 ---
 
@@ -13,19 +29,18 @@
 
 - **Single ~3 MB Rust Binary** — zero runtime dependencies (no Python, Node, or Electron).
 - **Native System Tray / Menu Bar (`tokpulse tray`)**
-  - Dynamic **colorful or monochrome** brand icons with a **bottom-right health status dot**.
-  - **Multi-model side-by-side** display when 2+ agents run concurrently (shows top 2 icons & speeds + `+N` overflow so it never hides behind a MacBook notch).
+  - Dynamic **colorful or monochrome** Retina brand icons with a **bottom-right health status dot** in both the menu bar and dropdown.
+  - **Multi-model side-by-side** display when 2+ agents run concurrently (top 2 icons & speeds + `+N` overflow so it never hides behind a MacBook notch).
   - In-place live updates — the dropdown menu never closes or flickers while open.
-  - Built-in **Settings UI (`⌘,` / `Ctrl+,`)** served over a loopback-only `127.0.0.1` session token: switch **System / Light / Dark** theme, **Colorful / Monochrome** icons, **Health Badge**, **Menu Bar Format**, **Multi-Model Bar**, and **Refresh Interval** with instant live updates.
+  - Built-in **Settings UI (`⌘,` / `Ctrl+,`)** over a loopback-only `127.0.0.1` session token: **System / Light / Dark** theme, **Colorful / Monochrome** icons, **Health Badge**, **Menu Bar Format**, **Multi-Model Bar**, **5-Hour Rolling Block**, **Smart OS Notifications**, **SQLite Warehouse (Export CSV / Vacuum)**, and **Custom Pricing (`pricing.toml`)**.
 - **4-Way Bottleneck Diagnosis** — compares live speed against **each model's rolling 7-day baseline**:
   - `🔴 Model slow` — output TPS dropped >35% below that model's 7-day baseline
-  - `🟠 Cache-miss prefill / Provider queue / Compaction soon` — high TTFT with low KV-cache hit, server queue lag, or ≥80% context window fill
+  - `🟠 Cache-miss prefill / Provider queue / Compaction soon` — high TTFT with low KV-cache hit, server queue lag, or ≥80% context fill
   - `🟡 Tools / harness bound` — ≥35% of active time spent in local tools or harness hooks, naming the exact slowest tool (`Bash`, `run_command`, `mcp__*`, etc.)
   - `🟣 Thinking-heavy` — ≥50% hidden reasoning tokens reducing visible output speed
   - `🟢 Healthy` — model, prefill, and harness all within normal range
-- **Accuracy-First Metrics**
-  - Smoothed 5-minute output TPS, effective wall-clock TPS (**parallel-session interval merging** so concurrent tabs/subagents never double-count time), TTFT, prompt-read & uncached prefill tok/s, KV-cache hit %, apples-to-apples **visible `chars/s`**, and live 30-minute token/cost burn.
-- **Terminal TUI, Waybar JSON & Offline HTML Dashboards** — `tokpulse watch`, `tokpulse watch --waybar`, and self-contained HTML reports (`tokpulse report --open`) with bundled Chart.js.
+- **Persistent Local SQLite Warehouse (`~/.tokpulse/history.db`)** — preserves long-term metadata-only history even after coding agents purge 30-day JSONL logs, powers instant 7-day baselines, and tracks **5-hour rolling blocks** + **KV-cache dollar savings**.
+- **Smart OS Notifications** — opt-in, rate-limited (15m cooldown) native alerts on macOS, Linux, and Windows when a model is throttled, context compaction is imminent, or a KV-cache bust hits.
 
 ---
 
@@ -36,8 +51,10 @@
 | **Claude Code** | `~/.claude/projects/**/*.jsonl` | Output TPS, TTFT, Prompt Read, Prefill, Tool vs Harness split |
 | **Gemini (Antigravity)** | `~/.gemini/antigravity/{brain,conversations}` | Output TPS, sub-second SQLite TTFT, Prompt Read, Tool attribution |
 | **Codex / ChatGPT** | `~/.codex/sessions/**/rollout-*.jsonl` | Output TPS, TTFT (first output item), Prompt Read, Tool attribution |
+| **DeepSeek** | `~/.deepseek/**/*.jsonl` + **auto-routed from any harness** | Any `deepseek*` model logged via Claude Code, OpenCode, ZCode, Codex, etc. |
 | **Kimi Code** | `~/.kimi-code/sessions/**/wire.jsonl` | Exact ms `step.begin`→`usage.record`, Tool vs Harness split |
 | **ZCode / GLM** | `~/.zcode/cli/rollout/model-io-*.jsonl` | Exact `durationMs`, reasoning-aware stats |
+| **OpenCode** | `~/.local/share/opencode/opencode.db` | Read-only indexed SQLite queries, reasoning & cache stats |
 
 ---
 
@@ -56,7 +73,7 @@ cd tokpulse
 cargo build --release
 ```
 
-The single binary is at `./target/release/tokpulse` (copy it anywhere on your `PATH`, e.g. `~/.local/bin/tokpulse`).
+The single binary is at `./target/release/tokpulse`.
 
 ### 2. Commands
 
@@ -69,6 +86,15 @@ tokpulse autostart install
 tokpulse autostart status
 tokpulse autostart uninstall
 
+# Generate offline HTML dashboards + unified comparison & open in browser
+tokpulse report --open
+
+# Show active 5-hour rolling session blocks, reset countdown & KV-cache savings
+tokpulse blocks
+
+# Show daily throughput, cache hit rate, cost & KV-cache savings from history.db
+tokpulse daily --days 7
+
 # Detect local agent logs & print live model-vs-harness bottleneck diagnosis
 tokpulse doctor
 
@@ -78,9 +104,6 @@ tokpulse summary
 # Live terminal monitor (or Waybar JSON output for Hyprland / Sway)
 tokpulse watch
 tokpulse watch --waybar --once
-
-# Generate offline HTML dashboards + unified comparison & open in browser
-tokpulse report --open
 ```
 
 ---
@@ -94,21 +117,13 @@ tokpulse report --open
 | `⌘,` / `Ctrl+,` | Open live Settings UI |
 | `⌘Q` / `Ctrl+Q` | Quit TokPulse |
 
-Settings are saved automatically to `~/.tokpulse/config.json` (`0600` owner-only permissions):
-
-```json
-{
-  "theme": "system",
-  "colorful_icons": true,
-  "show_health_badge": true,
-  "multi_model_bar": true,
-  "bar_format": "clean_tps",
-  "poll_secs": 3
-}
-```
-
-- **`theme`:** `"system"` | `"light"` | `"dark"`
-- **`bar_format`:** `"clean_tps"` (`94 t/s`) | `"out_prompt"` (`94 · 29k/s`) | `"out_eff"` (`94 out · 80 eff`)
+- **Preferences:** `~/.tokpulse/config.json` (`0600` permissions) — `theme` (`system`/`light`/`dark`), `colorful_icons`, `show_health_badge`, `multi_model_bar`, `show_5h_block`, `bar_format` (`clean_tps`/`out_prompt`/`out_eff`), `notify_model_slow`, `notify_compaction`, `notify_cache_bust`, `poll_secs`.
+- **Custom Pricing:** `~/.tokpulse/pricing.toml` (`0600` permissions) — override any model's rates or add `$0` local Ollama / vLLM models:
+  ```toml
+  # "model-pattern" = [input_per_1m, output_per_1m, cache_write_per_1m, cache_read_per_1m]
+  "deepseek-chat" = [0.28, 0.42, 0.28, 0.028]
+  "ollama/*" = [0.0, 0.0, 0.0, 0.0]
+  ```
 
 ---
 
@@ -116,17 +131,17 @@ Settings are saved automatically to `~/.tokpulse/config.json` (`0600` owner-only
 
 - **Zero network access:** Strictly offline — no telemetry, no update pings, no external CDN calls.
 - **Read-only log access:** Agent SQLite databases are opened with `SQLITE_OPEN_READ_ONLY`; provider logs are never modified.
-- **Metadata only:** Reports and caches store only numeric timestamps, token counts, model IDs, tool names, and sanitized project basenames — never prompt contents, code snippets, or credentials.
+- **Metadata only:** Reports and `history.db` store only numeric timestamps, token counts, model IDs, tool names, and sanitized project basenames — never prompt contents, code snippets, or credentials.
 - **Audited supply chain:** CI enforces `rustfmt`, strict `clippy -D warnings`, `cargo-deny` (RustSec advisories + license compliance), and multi-OS builds on every commit. See [SECURITY.md](SECURITY.md).
 
 ---
 
 ## Roadmap
 
-- [x] **Phase 1:** Rust core engine, 5 cross-platform provider adapters, 4-way diagnosis, offline HTML reports, CLI (`doctor`, `summary`, `report`)
-- [x] **Phase 2:** Native cross-platform system tray (`tray-icon` + `muda` + `tao`), multi-model side-by-side bar, live Settings UI, `tokpulse watch` TUI + Waybar JSON, cross-platform `autostart` installer, CI + `cargo-deny` audit
-- [ ] **Phase 3:** Automated GitHub Releases (macOS Universal `.tar.gz`/Homebrew, Windows `.zip`/`winget`, Linux `.tar.gz`/`.deb`/AUR) + screenshots & demo GIF
-- [ ] **Phase 4:** Community provider adapters (Cursor, OpenCode, Cline, Windsurf, Aider) — see [CONTRIBUTING.md](CONTRIBUTING.md)
+- [x] **Phase 1:** Rust core engine, cross-platform provider adapters, 4-way diagnosis, offline HTML reports, CLI (`doctor`, `summary`, `report`)
+- [x] **Phase 2:** Native cross-platform system tray, multi-model side-by-side bar, live Settings UI, SQLite warehouse (`history.db`), 5h blocks & daily CLI, Smart OS notifications, DeepSeek & OpenCode adapters, custom `pricing.toml`, `tokpulse watch` TUI + Waybar JSON, cross-platform `autostart`, CI + `cargo-deny`
+- [ ] **Phase 3:** Automated GitHub Releases (macOS Universal `.tar.gz`/Homebrew, Windows `.zip`/`winget`, Linux `.tar.gz`/`.deb`/AUR)
+- [ ] **Phase 4:** More community adapters (Cursor, Cline, Windsurf, Aider) — see [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## License
 
