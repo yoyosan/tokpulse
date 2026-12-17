@@ -1,0 +1,241 @@
+use crate::engine::{percentile, rolling_7d_baselines};
+use crate::model::{ProviderId, RequestRecord};
+use chrono::{DateTime, Datelike, Local, Timelike};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+
+const CHART_JS: &str = include_str!("../assets/chart.umd.min.js");
+const REPORT_TMPL: &str = include_str!("../assets/report-template.html");
+const COMPARE_TMPL: &str = include_str!("../assets/compare-template.html");
+
+fn day_str(ts: f64) -> String {
+    DateTime::from_timestamp(ts as i64, 0)
+        .map(|dt| dt.with_timezone(&Local).format("%Y-%m-%d").to_string())
+        .unwrap_or_default()
+}
+
+pub fn build_provider_payload(id: ProviderId, allr: &[RequestRecord]) -> Value {
+    let valid: Vec<&RequestRecord> = allr.iter().filter(|r| (0.0..=900.0).contains(&r.dur())).collect();
+    let recs: Vec<&RequestRecord> = allr.iter().filter(|r| r.is_clean_speed()).collect();
+    let baselines = rolling_7d_baselines(allr);
+
+    let mut days: BTreeMap<String, Vec<&RequestRecord>> = BTreeMap::new();
+    let mut alldays: BTreeMap<String, Vec<&RequestRecord>> = BTreeMap::new();
+    for r in &recs {
+        days.entry(day_str(r.end)).or_default().push(*r);
+    }
+    for r in &valid {
+        alldays.entry(day_str(r.end)).or_default().push(*r);
+    }
+
+    let mut model_counts: HashMap<&str, usize> = HashMap::new();
+    for r in &recs {
+        *model_counts.entry(r.model.as_str()).or_default() += 1;
+    }
+    let mut models: Vec<String> = model_counts.keys().map(|s| s.to_string()).collect();
+    models.sort_by(|a, b| model_counts[b.as_str()].cmp(&model_counts[a.as_str()]));
+
+    let daily: Vec<Value> = days
+        .iter()
+        .map(|(day, rs)| {
+            let ars = alldays.get(day).map(|v| v.as_slice()).unwrap_or(&[]);
+            let tps_v: Vec<f64> = rs.iter().filter_map(|r| r.tps()).collect();
+            let ttft_v: Vec<f64> = ars.iter().filter_map(|r| r.ttft()).collect();
+            let ptps_v: Vec<f64> = ars.iter().filter_map(|r| r.prompt_tps()).collect();
+            let prate_v: Vec<f64> = ars.iter().filter_map(|r| r.prompt_rate()).collect();
+            let act: f64 = ars.iter().map(|r| r.active_sec()).sum();
+            let out_ars: u64 = ars.iter().map(|r| r.output_tokens).sum();
+            let prompt_ars: u64 = ars.iter().map(|r| r.prompt_tokens()).sum();
+            let mut by_model = serde_json::Map::new();
+            let mut cost_by_model = serde_json::Map::new();
+            for m in &models {
+                let ms: Vec<f64> = rs.iter().filter(|r| &r.model == m).filter_map(|r| r.tps()).collect();
+                if ms.len() >= 3 {
+                    by_model.insert(m.clone(), json!(percentile(&ms, 0.5)));
+                }
+                let c: f64 = ars.iter().filter(|r| &r.model == m).map(|r| r.cost_usd()).sum();
+                if c > 0.0 {
+                    cost_by_model.insert(m.clone(), json!((c * 10000.0).round() / 10000.0));
+                }
+            }
+            json!({
+                "day": day,
+                "n": rs.len(),
+                "out": rs.iter().map(|r| r.output_tokens).sum::<u64>(),
+                "wait_min": rs.iter().map(|r| r.dur()).sum::<f64>() / 60.0,
+                "med": percentile(&tps_v, 0.5),
+                "p10": percentile(&tps_v, 0.1),
+                "p90": percentile(&tps_v, 0.9),
+                "decode_med": Value::Null,
+                "ttft": percentile(&ttft_v, 0.5),
+                "ttft_p90": percentile(&ttft_v, 0.9),
+                "prompt_tps": percentile(&ptps_v, 0.5),
+                "prompt_rate": percentile(&prate_v, 0.5),
+                "think": ars.iter().map(|r| r.thinking_tokens).sum::<u64>() as f64 / out_ars.max(1) as f64,
+                "text": ars.iter().map(|r| r.text_chars).sum::<u64>() as f64 / 4.0 / out_ars.max(1) as f64,
+                "cache_hit": ars.iter().map(|r| r.cache_read_tokens).sum::<u64>() as f64 / prompt_ars.max(1) as f64,
+                "ctx_med": percentile(&ars.iter().map(|r| r.prompt_tokens() as f64).collect::<Vec<_>>(), 0.5),
+                "eff": if act > 0.0 { Some(out_ars as f64 / act) } else { None },
+                "model_min": ars.iter().map(|r| r.dur()).sum::<f64>() / 60.0,
+                "tool_min": ars.iter().map(|r| r.total_gap()).sum::<f64>() / 60.0,
+                "cost": ars.iter().map(|r| r.cost_usd()).sum::<f64>(),
+                "cost_by_model": cost_by_model,
+                "by_model": by_model,
+            })
+        })
+        .collect();
+
+    // Heatmap 7 x 24
+    let mut hw: HashMap<(usize, usize), Vec<f64>> = HashMap::new();
+    for r in &recs {
+        if let (Some(dt), Some(tps)) = (DateTime::from_timestamp(r.end as i64, 0), r.tps()) {
+            let l = dt.with_timezone(&Local);
+            hw.entry((l.weekday().num_days_from_monday() as usize, l.hour() as usize))
+                .or_default()
+                .push(tps);
+        }
+    }
+    let heat: Vec<Vec<Value>> = (0..7)
+        .map(|wd| {
+            (0..24)
+                .map(|h| {
+                    let xs = hw.get(&(wd, h)).map(|v| v.as_slice()).unwrap_or(&[]);
+                    json!({ "med": percentile(xs, 0.5), "n": xs.len() })
+                })
+                .collect()
+        })
+        .collect();
+
+    let by_model: Vec<Value> = models
+        .iter()
+        .filter_map(|m| {
+            let rs: Vec<&RequestRecord> = recs.iter().copied().filter(|r| &r.model == m).collect();
+            if rs.len() < 5 {
+                return None;
+            }
+            let tps_v: Vec<f64> = rs.iter().filter_map(|r| r.tps()).collect();
+            let ptps_v: Vec<f64> = rs.iter().filter_map(|r| r.prompt_tps()).collect();
+            let ttft_v: Vec<f64> = rs.iter().filter_map(|r| r.ttft()).collect();
+            let act: f64 = rs.iter().map(|r| r.active_sec()).sum();
+            let out_s: u64 = rs.iter().map(|r| r.output_tokens).sum();
+            let tx_rs: Vec<&RequestRecord> = rs.iter().copied().filter(|r| r.text_chars > 0 && r.dur() >= 0.3).collect();
+            let vis_cps = if !tx_rs.is_empty() {
+                Some(tx_rs.iter().map(|r| r.text_chars).sum::<u64>() as f64 / tx_rs.iter().map(|r| r.dur()).sum::<f64>())
+            } else {
+                None
+            };
+            Some(json!({
+                "k": m,
+                "n": rs.len(),
+                "med": percentile(&tps_v, 0.5),
+                "med_7d": baselines.get(m).copied().or_else(|| percentile(&tps_v, 0.5)),
+                "p90": percentile(&tps_v, 0.9),
+                "prompt_tps": percentile(&ptps_v, 0.5),
+                "ttft": percentile(&ttft_v, 0.5),
+                "vis_cps": vis_cps,
+                "out": out_s,
+                "eff": if act > 0.0 { Some(out_s as f64 / act) } else { None },
+                "cost": rs.iter().map(|r| r.cost_usd()).sum::<f64>(),
+            }))
+        })
+        .collect();
+
+    let all_tps: Vec<f64> = recs.iter().filter_map(|r| r.tps()).collect();
+    let long_tps: Vec<f64> = recs.iter().filter(|r| r.output_tokens >= 500).filter_map(|r| r.tps()).collect();
+    let ttfts: Vec<f64> = valid.iter().filter_map(|r| r.ttft()).collect();
+    let ptps: Vec<f64> = valid.iter().filter_map(|r| r.prompt_tps()).collect();
+    let prefill: Vec<f64> = valid.iter().filter_map(|r| r.prefill_tps()).collect();
+    let prate: Vec<f64> = valid.iter().filter_map(|r| r.prompt_rate()).collect();
+    let act_all: f64 = valid.iter().map(|r| r.active_sec()).sum();
+    let out_valid: u64 = valid.iter().map(|r| r.output_tokens).sum();
+    let prompt_all: u64 = allr.iter().map(|r| r.prompt_tokens()).sum();
+    let out_all: u64 = allr.iter().map(|r| r.output_tokens).sum();
+    let tx_valid: Vec<&RequestRecord> = valid.iter().copied().filter(|r| r.text_chars > 0 && r.dur() >= 0.3).collect();
+    let vis_cps = if !tx_valid.is_empty() {
+        Some(tx_valid.iter().map(|r| r.text_chars).sum::<u64>() as f64 / tx_valid.iter().map(|r| r.dur()).sum::<f64>())
+    } else {
+        None
+    };
+
+    let scatter: Vec<Value> = recs
+        .iter()
+        .filter(|r| r.output_tokens >= 500)
+        .rev()
+        .take(4000)
+        .map(|r| json!({ "t": r.end, "tps": (r.tps().unwrap_or(0.0) * 10.0).round() / 10.0, "o": r.output_tokens, "m": r.model, "ctx": r.prompt_tokens() }))
+        .collect();
+
+    json!({
+        "meta": {
+            "provider": id.slug(),
+            "name": id.display_name(),
+            "title": format!("{} throughput & prompt-processing history", id.display_name()),
+            "accent": id.accent(),
+            "heat_hue": id.heat_hue(),
+            "strip_prefix": id.strip_prefix(),
+            "price_date": "2026-12-17",
+            "method": "Generated 100% locally by TokPulse (offline, zero telemetry).",
+        },
+        "generated": Local::now().format("%Y-%m-%d %H:%M").to_string(),
+        "totals": {
+            "n": recs.len(),
+            "n_all": allr.len(),
+            "out": out_all,
+            "tok_total": prompt_all + out_all,
+            "tok_prompt": prompt_all,
+            "peak_ctx": allr.iter().map(|r| r.prompt_tokens()).max().unwrap_or(0),
+            "cache_hit": allr.iter().map(|r| r.cache_read_tokens).sum::<u64>() as f64 / prompt_all.max(1) as f64,
+            "wait_h": recs.iter().map(|r| r.dur()).sum::<f64>() / 3600.0,
+            "med": percentile(&all_tps, 0.5),
+            "med_7d": baselines.get("__default__").copied().or_else(|| percentile(&all_tps, 0.5)),
+            "med_long": percentile(&long_tps, 0.5),
+            "vis_cps": vis_cps,
+            "eff": if act_all > 0.0 { Some(out_valid as f64 / act_all) } else { None },
+            "model_share": valid.iter().map(|r| r.dur()).sum::<f64>() / act_all.max(1e-9),
+            "ttft_med": percentile(&ttfts, 0.5),
+            "ttft_p90": percentile(&ttfts, 0.9),
+            "prompt_tps_med": percentile(&ptps, 0.5),
+            "prefill_tps_med": percentile(&prefill, 0.5),
+            "prompt_rate_med": percentile(&prate, 0.5),
+            "first": days.keys().next().cloned().unwrap_or_default(),
+            "last": days.keys().next_back().cloned().unwrap_or_default(),
+            "cost": allr.iter().map(|r| r.cost_usd()).sum::<f64>(),
+            "cost7": 0.0,
+            "price_date": "2026-12-17",
+        },
+        "models": models,
+        "daily": daily,
+        "heat": heat,
+        "ctx": [],
+        "olen": [],
+        "scatter": scatter,
+        "by_model": by_model,
+        "extra_tables": [],
+    })
+}
+
+fn safe_json(v: &Value) -> String {
+    v.to_string()
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('&', "\\u0026")
+}
+
+pub fn write_provider_html(payload: &Value, out: &Path) -> std::io::Result<()> {
+    let html = REPORT_TMPL
+        .replace("/*__DATA__*/null", &safe_json(payload))
+        .replace("/*__CHARTJS__*/", CHART_JS);
+    std::fs::write(out, html)
+}
+
+pub fn write_compare_html(providers: &[Value], out: &Path) -> std::io::Result<()> {
+    let data = json!({
+        "generated": Local::now().format("%Y-%m-%d %H:%M").to_string(),
+        "providers": providers,
+    });
+    let html = COMPARE_TMPL
+        .replace("/*__DATA__*/null", &safe_json(&data))
+        .replace("/*__CHARTJS__*/", CHART_JS);
+    std::fs::write(out, html)
+}

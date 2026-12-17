@@ -1,0 +1,5 @@
+/target
+*.html
+!assets/*.html
+*.json.gz
+.DS_Store

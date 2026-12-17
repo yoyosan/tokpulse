@@ -1,0 +1,178 @@
+use super::{iso_ts, ProviderAdapter};
+use crate::engine::IDLE_GAP_SEC;
+use crate::model::{ProviderId, RequestRecord};
+use rayon::prelude::*;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use walkdir::WalkDir;
+
+pub struct ClaudeAdapter;
+
+impl ProviderAdapter for ClaudeAdapter {
+    fn id(&self) -> ProviderId {
+        ProviderId::Claude
+    }
+
+    fn default_root(&self) -> Option<PathBuf> {
+        Some(dirs::home_dir()?.join(".claude").join("projects"))
+    }
+
+    fn collect(&self) -> Vec<RequestRecord> {
+        let Some(root) = self.default_root() else { return vec![] };
+        if !root.is_dir() {
+            return vec![];
+        }
+        let files: Vec<PathBuf> = WalkDir::new(&root)
+            .into_iter()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_type().is_file() && e.path().extension().and_then(|s| s.to_str()) == Some("jsonl"))
+            .map(|e| e.into_path())
+            .collect();
+
+        files
+            .par_iter()
+            .flat_map(|p| parse_file(&root, p))
+            .collect()
+    }
+}
+
+fn project_of(root: &Path, path: &Path) -> String {
+    let rel = path.strip_prefix(root).ok()
+        .and_then(|p| p.components().next())
+        .and_then(|c| c.as_os_str().to_str())
+        .unwrap_or("?");
+    let mut s = rel.to_string();
+    if let Some(rest) = s.strip_prefix("-Users-") {
+        if let Some((_, tail)) = rest.split_once('-') {
+            s = tail.to_string();
+        }
+    }
+    s.replace("--claude-worktrees-", " ⎇ ").trim_matches('-').to_string()
+}
+
+fn parse_file(root: &Path, path: &Path) -> Vec<RequestRecord> {
+    let Ok(f) = File::open(path) else { return vec![] };
+    let reader = BufReader::new(f);
+    let is_sub = path.to_string_lossy().contains("subagents");
+    let sid = path.file_stem().and_then(|s| s.to_str()).unwrap_or("?").chars().take(12).collect::<String>();
+    let proj = project_of(root, path);
+
+    let mut reqs: HashMap<String, RequestRecord> = HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+    let mut start_api: Option<f64> = None;
+    let mut start_user: Option<f64> = None;
+    let mut prev_end: Option<f64> = None;
+    let mut last_tools: Vec<String> = Vec::new();
+
+    for line in reader.lines().map_while(Result::ok) {
+        if !line.contains("\"timestamp\"") {
+            continue;
+        }
+        let Ok(d) = serde_json::from_str::<Value>(&line) else { continue };
+        let Some(kind) = d.get("type").and_then(|v| v.as_str()) else { continue };
+        let Some(t) = d.get("timestamp").and_then(|v| v.as_str()).and_then(iso_ts) else { continue };
+
+        if kind != "assistant" {
+            if d.get("isMeta").and_then(|v| v.as_bool()).unwrap_or(false) {
+                continue;
+            }
+            if kind == "api-request" {
+                start_api = Some(t);
+            } else if kind == "user" {
+                start_user = Some(match start_user { Some(prev) => prev.max(t), None => t });
+            }
+            continue;
+        }
+
+        let Some(msg) = d.get("message") else { continue };
+        let model = msg.get("model").and_then(|v| v.as_str()).unwrap_or("?");
+        if model == "<synthetic>" {
+            continue;
+        }
+        let Some(u) = msg.get("usage") else { continue };
+        let Some(out_tok) = u.get("output_tokens").and_then(|v| v.as_u64()) else { continue };
+        let rid = d.get("requestId").and_then(|v| v.as_str())
+            .or_else(|| msg.get("id").and_then(|v| v.as_str()))
+            .unwrap_or("")
+            .to_string();
+        if rid.is_empty() {
+            continue;
+        }
+
+        let think = u.pointer("/output_tokens_details/thinking_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
+        let mut text_chars = 0u64;
+        let mut tools_here = Vec::new();
+        if let Some(arr) = msg.get("content").and_then(|v| v.as_array()) {
+            for c in arr {
+                match c.get("type").and_then(|v| v.as_str()) {
+                    Some("text") => text_chars += c.get("text").and_then(|v| v.as_str()).map(|s| s.len() as u64).unwrap_or(0),
+                    Some("tool_use") => if let Some(n) = c.get("name").and_then(|v| v.as_str()) { tools_here.push(n.to_string()); },
+                    _ => {}
+                }
+            }
+        }
+
+        if let Some(r) = reqs.get_mut(&rid) {
+            r.end = r.end.max(t);
+            r.first_block = Some(r.first_block.map(|fb| fb.min(t)).unwrap_or(t));
+            r.output_tokens = r.output_tokens.max(out_tok);
+            r.thinking_tokens = r.thinking_tokens.max(think);
+            r.text_chars += text_chars;
+            if !tools_here.is_empty() {
+                last_tools.extend(tools_here);
+            }
+            prev_end = Some(prev_end.map(|pe| pe.max(r.end)).unwrap_or(r.end));
+        } else {
+            let start = match (start_api.filter(|&s| s <= t), start_user.filter(|&s| s <= t), prev_end.filter(|&s| s <= t)) {
+                (Some(sa), _, _) => sa,
+                (None, Some(su), _) => su,
+                (None, None, Some(pe)) => pe,
+                _ => continue,
+            };
+            let (mut tool_exec, mut harness) = (0.0, 0.0);
+            if let Some(pe) = prev_end {
+                let gap = start - pe;
+                if gap > 0.0 && gap <= IDLE_GAP_SEC {
+                    if let Some(su) = start_user.filter(|&u| u >= pe && u <= start) {
+                        tool_exec = su - pe;
+                        harness = start - su;
+                    } else {
+                        tool_exec = gap;
+                    }
+                }
+            }
+            let prev_tools = std::mem::take(&mut last_tools);
+            last_tools = tools_here;
+            start_api = None;
+            start_user = None;
+
+            let rec = RequestRecord {
+                provider: ProviderId::Claude,
+                start,
+                end: t,
+                first_block: Some(t),
+                output_tokens: out_tok,
+                input_tokens: u.get("input_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
+                cache_read_tokens: u.get("cache_read_input_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
+                cache_write_tokens: u.get("cache_creation_input_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
+                thinking_tokens: think,
+                text_chars,
+                model: model.to_string(),
+                session_id: sid.clone(),
+                project: proj.clone(),
+                is_subagent: is_sub,
+                tool_exec_sec: tool_exec,
+                harness_sec: harness,
+                prev_tools,
+            };
+            prev_end = Some(prev_end.map(|pe| pe.max(rec.end)).unwrap_or(rec.end));
+            reqs.insert(rid.clone(), rec);
+            order.push(rid);
+        }
+    }
+
+    order.into_iter().filter_map(|id| reqs.remove(&id)).collect()
+}

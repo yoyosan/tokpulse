@@ -1,0 +1,359 @@
+use crate::model::{Diagnosis, ProviderId, RequestRecord};
+use std::collections::{HashMap, HashSet};
+
+pub const IDLE_GAP_SEC: f64 = 60.0;
+
+pub fn percentile(xs: &[f64], q: f64) -> Option<f64> {
+    if xs.is_empty() {
+        return None;
+    }
+    let mut s = xs.to_vec();
+    s.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let k = (s.len() - 1) as f64 * q;
+    let lo = k.floor() as usize;
+    let hi = (lo + 1).min(s.len() - 1);
+    Some(s[lo] + (s[hi] - s[lo]) * (k - lo as f64))
+}
+
+/// Merge overlapping `[start, end]` intervals to compute true wall-clock duration
+/// across concurrent sessions / subagents without double-counting overlap.
+pub fn merged_duration(intervals: &[(f64, f64)]) -> f64 {
+    let mut valid: Vec<(f64, f64)> = intervals
+        .iter()
+        .copied()
+        .filter(|(s, e)| e > s)
+        .collect();
+    if valid.is_empty() {
+        return 0.0;
+    }
+    valid.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut total = 0.0;
+    let (mut cur_s, mut cur_e) = valid[0];
+    for &(s, e) in &valid[1..] {
+        if s <= cur_e {
+            cur_e = cur_e.max(e);
+        } else {
+            total += cur_e - cur_s;
+            cur_s = s;
+            cur_e = e;
+        }
+    }
+    total + (cur_e - cur_s)
+}
+
+/// Populate `tool_exec_sec` on records that didn't already split tool vs harness time.
+pub fn fill_session_gaps(recs: &mut [RequestRecord]) {
+    let mut by_sess: HashMap<(String, String), Vec<usize>> = HashMap::new();
+    for (idx, r) in recs.iter().enumerate() {
+        by_sess
+            .entry((r.project.clone(), r.session_id.clone()))
+            .or_default()
+            .push(idx);
+    }
+    for idxs in by_sess.values_mut() {
+        idxs.sort_by(|&a, &b| {
+            recs[a]
+                .start
+                .partial_cmp(&recs[b].start)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let mut prev_end: Option<f64> = None;
+        for &i in idxs.iter() {
+            if recs[i].tool_exec_sec == 0.0 && recs[i].harness_sec == 0.0 {
+                if let Some(pe) = prev_end {
+                    let gap = recs[i].start - pe;
+                    if gap > 0.0 && gap <= IDLE_GAP_SEC {
+                        recs[i].tool_exec_sec = gap;
+                    }
+                }
+            }
+            prev_end = Some(match prev_end {
+                Some(pe) => pe.max(recs[i].end),
+                None => recs[i].end,
+            });
+        }
+    }
+}
+
+/// Compute wall-clock effective tok/s (merged across parallel sessions) and active session count.
+pub fn wall_effective(recs: &[&RequestRecord]) -> (Option<f64>, usize) {
+    if recs.is_empty() {
+        return (None, 0);
+    }
+    let tok: u64 = recs.iter().map(|r| r.output_tokens).sum();
+    let intervals: Vec<(f64, f64)> = recs
+        .iter()
+        .map(|r| (r.start - r.total_gap(), r.end))
+        .collect();
+    let wall = merged_duration(&intervals);
+    let sessions: HashSet<&str> = recs.iter().map(|r| r.session_id.as_str()).collect();
+    (if wall > 0.0 { Some(tok as f64 / wall) } else { None }, sessions.len())
+}
+
+/// Attribute tool execution time to specific tool names, sorted slowest first.
+pub fn slowest_tools(recs: &[&RequestRecord]) -> Vec<(String, f64)> {
+    let mut map: HashMap<String, f64> = HashMap::new();
+    for r in recs {
+        if r.tool_exec_sec > 0.1 && !r.prev_tools.is_empty() {
+            let share = r.tool_exec_sec / r.prev_tools.len() as f64;
+            for t in &r.prev_tools {
+                *map.entry(t.clone()).or_default() += share;
+            }
+        }
+    }
+    let mut out: Vec<(String, f64)> = map.into_iter().collect();
+    out.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    out
+}
+
+/// Compute rolling 7-day baseline tok/s per model (falls back to all-time median if <5 recent reqs).
+pub fn rolling_7d_baselines(recs: &[RequestRecord]) -> HashMap<String, f64> {
+    let latest_end = recs.iter().map(|r| r.end).fold(0.0_f64, f64::max);
+    let cutoff = latest_end - 7.0 * 86_400.0;
+    let mut all_by_m: HashMap<String, Vec<f64>> = HashMap::new();
+    let mut rec_by_m: HashMap<String, Vec<f64>> = HashMap::new();
+    let mut all_tps = Vec::new();
+    let mut rec_tps = Vec::new();
+
+    for r in recs {
+        if let Some(t) = r.tps() {
+            all_by_m.entry(r.model.clone()).or_default().push(t);
+            all_tps.push(t);
+            if r.end >= cutoff {
+                rec_by_m.entry(r.model.clone()).or_default().push(t);
+                rec_tps.push(t);
+            }
+        }
+    }
+
+    let mut out = HashMap::new();
+    if let Some(def) = if rec_tps.len() >= 5 {
+        percentile(&rec_tps, 0.5)
+    } else {
+        percentile(&all_tps, 0.5)
+    } {
+        out.insert("__default__".to_string(), def);
+    }
+    for (m, xs) in all_by_m {
+        let med = match rec_by_m.get(&m) {
+            Some(rxs) if rxs.len() >= 5 => percentile(rxs, 0.5),
+            _ => percentile(&xs, 0.5),
+        };
+        if let Some(v) = med {
+            out.insert(m, v);
+        }
+    }
+    out
+}
+
+/// 4-way Bottleneck Diagnosis Engine: separates model slowdown, cache-miss prefill,
+/// provider queue, compaction risk, local tools/harness overhead, and hidden thinking.
+pub fn diagnose_window(
+    provider: ProviderId,
+    window: &[&RequestRecord],
+    baselines: &HashMap<String, f64>,
+) -> Option<Diagnosis> {
+    if window.is_empty() {
+        return None;
+    }
+    let clean: Vec<&RequestRecord> = window.iter().copied().filter(|r| r.is_clean_speed()).collect();
+    let tok: u64 = window.iter().map(|r| r.output_tokens).sum();
+    let model_sec: f64 = window.iter().map(|r| r.dur().max(0.0)).sum();
+    let tool_sec: f64 = window.iter().map(|r| r.tool_exec_sec).sum();
+    let harness_sec: f64 = window.iter().map(|r| r.harness_sec).sum();
+    let act = model_sec + tool_sec + harness_sec;
+    if act <= 0.0 {
+        return None;
+    }
+
+    let model_tps = if !clean.is_empty() {
+        let c_tok: u64 = clean.iter().map(|r| r.output_tokens).sum();
+        let c_sec: f64 = clean.iter().map(|r| r.dur()).sum();
+        c_tok as f64 / c_sec.max(0.1)
+    } else {
+        tok as f64 / model_sec.max(0.1)
+    };
+    let (eff_opt, n_sess) = wall_effective(window);
+    let eff_tps = eff_opt.unwrap_or(tok as f64 / act);
+    let latest = *window.last()?;
+    let base = baselines
+        .get(&latest.model)
+        .or_else(|| baselines.get("__default__"))
+        .copied();
+    let ttfts: Vec<f64> = window.iter().filter_map(|r| r.ttft()).collect();
+    let ttft_med = percentile(&ttfts, 0.5);
+    let prompt_tot: u64 = window.iter().map(|r| r.prompt_tokens()).sum();
+    let cache_tot: u64 = window.iter().map(|r| r.cache_read_tokens).sum();
+    let cache_hit = if prompt_tot >= 100 {
+        Some(cache_tot as f64 / prompt_tot as f64)
+    } else {
+        None
+    };
+    let think_share = window.iter().map(|r| r.thinking_tokens).sum::<u64>() as f64 / tok.max(1) as f64;
+    let non_model_share = (tool_sec + harness_sec) / act;
+    let ctx_lim = provider.context_window(&latest.model);
+    let ctx_fill = latest.prompt_tokens() as f64 / ctx_lim as f64;
+    let tools = slowest_tools(window);
+
+    let sess_suffix = if n_sess > 1 {
+        format!(" · {n_sess} sessions")
+    } else {
+        String::new()
+    };
+    let detail = format!(
+        "Time: model {:.0}% · tools {:.0}% · harness {:.0}%{}",
+        model_sec / act * 100.0,
+        tool_sec / act * 100.0,
+        harness_sec / act * 100.0,
+        sess_suffix
+    );
+
+    if let Some(b) = base {
+        if b > 10.0 && (clean.len() >= 2 || tok >= 200) && model_tps < b * 0.65 {
+            let drop = (1.0 - model_tps / b) * 100.0;
+            return Some(Diagnosis {
+                badge: "🔴",
+                category: "model_slow",
+                headline: format!(
+                    "Model slow: {} at {:.0} tok/s (-{:.0}% vs {:.0} 7d base)",
+                    provider.short_model(&latest.model),
+                    model_tps,
+                    drop,
+                    b
+                ),
+                detail,
+            });
+        }
+    }
+    if ctx_fill >= 0.80 && latest.prompt_tokens() >= 150_000 {
+        return Some(Diagnosis {
+            badge: "🟠",
+            category: "compaction_soon",
+            headline: format!(
+                "Context {:.0}k / {:.0}k ({:.0}%) — compaction soon",
+                latest.prompt_tokens() as f64 / 1e3,
+                ctx_lim as f64 / 1e3,
+                ctx_fill * 100.0
+            ),
+            detail,
+        });
+    }
+    if let (Some(tt), Some(ch)) = (ttft_med, cache_hit) {
+        if tt >= 4.0 && ch < 0.55 && (prompt_tot / window.len() as u64) >= 15_000 {
+            return Some(Diagnosis {
+                badge: "🟠",
+                category: "cache_miss_prefill",
+                headline: format!("Cache-miss prefill: TTFT {:.1}s (cache hit {:.0}%)", tt, ch * 100.0),
+                detail: "KV cache invalidated — check dynamic system prompt/hooks".to_string(),
+            });
+        }
+        if tt >= 5.5 && ch >= 0.80 {
+            return Some(Diagnosis {
+                badge: "🟠",
+                category: "provider_queue",
+                headline: format!("Provider queue / prefill lag: TTFT {:.1}s (cache {:.0}%)", tt, ch * 100.0),
+                detail,
+            });
+        }
+    }
+    if non_model_share >= 0.35 {
+        let culprit = tools
+            .first()
+            .map(|(n, s)| format!("{n} {:.0}s", s))
+            .unwrap_or_else(|| {
+                if harness_sec > tool_sec { "harness hooks" } else { "local tools" }.to_string()
+            });
+        return Some(Diagnosis {
+            badge: "🟡",
+            category: "tools_harness",
+            headline: format!(
+                "Tools/harness bound ({:.0}%): {} · model {:.0} tok/s",
+                non_model_share * 100.0,
+                culprit,
+                model_tps
+            ),
+            detail,
+        });
+    }
+    if think_share >= 0.50 && tok >= 200 {
+        return Some(Diagnosis {
+            badge: "🟣",
+            category: "thinking_heavy",
+            headline: format!(
+                "Thinking-heavy: {:.0}% reasoning (model {:.0} · eff {:.0} tok/s)",
+                think_share * 100.0,
+                model_tps,
+                eff_tps
+            ),
+            detail,
+        });
+    }
+    let vs = base
+        .map(|b| format!(" ({:+.0}% vs {:.0} 7d)", (model_tps / b - 1.0) * 100.0, b))
+        .unwrap_or_default();
+    Some(Diagnosis {
+        badge: "🟢",
+        category: "healthy",
+        headline: format!(
+            "Healthy: {} {:.0} tok/s{} · {:.0} eff",
+            provider.short_model(&latest.model),
+            model_tps,
+            vs,
+            eff_tps
+        ),
+        detail,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_req(start: f64, end: f64, out: u64, tool: f64, tools: &[&str]) -> RequestRecord {
+        RequestRecord {
+            provider: ProviderId::Claude,
+            start,
+            end,
+            first_block: Some(start + 1.0),
+            output_tokens: out,
+            input_tokens: 1_000,
+            cache_read_tokens: 49_000,
+            cache_write_tokens: 0,
+            thinking_tokens: 50,
+            text_chars: 1_000,
+            model: "claude-opus-5-5".to_string(),
+            session_id: "s1".to_string(),
+            project: "demo".to_string(),
+            is_subagent: false,
+            tool_exec_sec: tool,
+            harness_sec: 0.0,
+            prev_tools: tools.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn merges_overlapping_parallel_intervals() {
+        let d = merged_duration(&[(0.0, 10.0), (5.0, 15.0), (20.0, 25.0)]);
+        assert!((d - 20.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn diagnoses_model_slowdown_vs_baseline() {
+        let r1 = mk_req(0.0, 10.0, 400, 0.0, &[]); // 40 tok/s
+        let r2 = mk_req(11.0, 21.0, 400, 0.0, &[]);
+        let mut base = HashMap::new();
+        base.insert("claude-opus-5-5".to_string(), 100.0);
+        let d = diagnose_window(ProviderId::Claude, &[&r1, &r2], &base).unwrap();
+        assert_eq!(d.category, "model_slow");
+    }
+
+    #[test]
+    fn diagnoses_tools_bound_with_culprit() {
+        let r1 = mk_req(0.0, 5.0, 500, 12.0, &["run_command"]);
+        let mut base = HashMap::new();
+        base.insert("claude-opus-5-5".to_string(), 100.0);
+        let d = diagnose_window(ProviderId::Claude, &[&r1], &base).unwrap();
+        assert_eq!(d.category, "tools_harness");
+        assert!(d.headline.contains("run_command"));
+    }
+}

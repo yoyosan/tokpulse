@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:;">
+<title>All-Providers AI Throughput &amp; Prompt Processing Comparison</title>
+<script>/*__CHARTJS__*/</script>
+<style>
+:root {
+  --bg: #f7f6f3; --card: #ffffff; --ink: #1f1e1c; --muted: #6b6862; --line: #e4e1da;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #1b1a18; --card: #24231f; --ink: #ece9e2; --muted: #a39f96; --line: #37352f;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+main { max-width: 1240px; margin: 0 auto; padding: 28px 16px 60px; }
+h1 { font-size: 22px; margin: 0 0 2px; }
+h2 { font-size: 15px; margin: 0 0 6px; }
+.sub { color: var(--muted); margin: 0 0 20px; }
+.note { color: var(--muted); font-size: 12.5px; margin: 0 0 12px; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0; }
+.wide { grid-column: 1 / -1; }
+.chart { position: relative; height: 300px; }
+@media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
+th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--muted); font-weight: 500; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+.scroll { overflow-x: auto; }
+</style>
+</head>
+<body>
+<main>
+  <h1>All-Providers AI Throughput &amp; Prompt Processing</h1>
+  <p class="sub" id="sub"></p>
+  <div class="grid">
+    <section class="card wide">
+      <h2>Provider Overview</h2>
+      <p class="note">Cleaned requests (≥0.3s, ≥20 output tokens, ≤600 tok/s). Prompt read tok/s uses TTFT where logged (Claude, Codex, Gemini) and shows a lower bound (≥) where TTFT isn't logged (ZCode, Kimi).</p>
+      <div class="scroll"><table id="t_prov"></table></div>
+    </section>
+    <section class="card">
+      <h2>Output Speed Comparison (tok/s)</h2>
+      <p class="note">Median end-to-end vs long-reply (≥500 tok) vs pure decode vs effective (incl. tool time).</p>
+      <div class="chart"><canvas id="c_speed"></canvas></div>
+    </section>
+    <section class="card">
+      <h2>Prompt Processing Speed (tok/s) &amp; TTFT</h2>
+      <p class="note">Total prompt tokens (incl. KV cache) ÷ TTFT. Higher = faster context ingestion.</p>
+      <div class="chart"><canvas id="c_prompt"></canvas></div>
+    </section>
+    <section class="card wide">
+      <h2>Daily Median Output tok/s Across Providers</h2>
+      <div class="chart"><canvas id="c_daily"></canvas></div>
+    </section>
+    <section class="card wide">
+      <h2>Top Models Across All Providers</h2>
+      <div class="scroll"><table id="t_models"></table></div>
+    </section>
+  </div>
+</main>
+<script>
+const D = /*__DATA__*/null;
+const P = D.providers || [];
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const fmt = (n, d=0) => n == null ? '–' : Number(n).toLocaleString(undefined, {maximumFractionDigits: d, minimumFractionDigits: d});
+const big = n => n == null ? '–' : n >= 1e12 ? fmt(n/1e12, 2)+'T' : n >= 1e9 ? fmt(n/1e9, 2)+'B' : n >= 1e6 ? fmt(n/1e6, 1)+'M' : n >= 1e3 ? fmt(n/1e3, 1)+'k' : fmt(n);
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+
+Chart.defaults.color = css('--muted');
+Chart.defaults.borderColor = css('--line');
+Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
+Chart.defaults.maintainAspectRatio = false;
+Chart.defaults.plugins.legend.labels.boxWidth = 10;
+
+document.getElementById('sub').textContent = `${P.length} providers · generated ${D.generated}`;
+
+document.getElementById('t_prov').innerHTML =
+  `<thead><tr><th>Provider</th><th>Reqs</th><th>Med tok/s</th><th>7d Base</th><th>Long ≥500</th><th>Effective</th><th>Visible ch/s</th><th>Prompt Read</th><th>TTFT</th><th>Cache Hit</th><th>Model %</th><th>Total Tokens</th><th>API Cost</th></tr></thead><tbody>`
+  + P.map(p => {
+    const t = p.totals, m = p.meta;
+    const pRead = t.prompt_tps_med != null ? `${big(t.prompt_tps_med)}/s` : (t.prompt_rate_med != null ? `≥${big(t.prompt_rate_med)}/s` : '–');
+    return `<tr><td><span class="dot" style="background:${esc(m.accent||'#888')}"></span>${esc(m.name)}</td>`
+      + `<td>${fmt(t.n)}</td><td><b>${fmt(t.med,1)}</b></td><td>${fmt(t.med_7d,1)}</td><td>${fmt(t.med_long,1)}</td>`
+      + `<td>${fmt(t.eff,1)}</td><td>${t.vis_cps != null ? fmt(t.vis_cps,0) : '–'}</td><td>${pRead}</td><td>${t.ttft_med != null ? fmt(t.ttft_med,2)+'s' : '–'}</td>`
+      + `<td>${fmt(t.cache_hit*100,1)}%</td><td>${fmt(t.model_share*100,0)}%</td>`
+      + `<td>${big(t.tok_total)}</td><td>$${fmt(t.cost,2)}</td></tr>`;
+  }).join('') + '</tbody>';
+
+new Chart(c_speed, {
+  type: 'bar',
+  data: {
+    labels: P.map(p => p.meta.name),
+    datasets: [
+      { label: 'Median tok/s', data: P.map(p => p.totals.med), backgroundColor: '#4e8cffcc' },
+      { label: 'Long-reply ≥500', data: P.map(p => p.totals.med_long), backgroundColor: '#10a37fcc' },
+      { label: 'Pure decode', data: P.map(p => p.totals.decode_med), backgroundColor: '#9a6bb8cc' },
+      { label: 'Effective', data: P.map(p => p.totals.eff), backgroundColor: '#d97757cc' },
+    ],
+  },
+  options: { scales: { y: { beginAtZero: true, title: { display: true, text: 'tok/s' } } } },
+});
+
+new Chart(c_prompt, {
+  data: {
+    labels: P.map(p => p.meta.name),
+    datasets: [
+      { type: 'bar', label: 'Prompt read tok/s (med)', data: P.map(p => p.totals.prompt_tps_med ?? p.totals.prompt_rate_med), backgroundColor: P.map(p => (p.meta.accent||'#666') + 'bb'), yAxisID: 'y' },
+      { type: 'line', label: 'TTFT median (s)', data: P.map(p => p.totals.ttft_med), borderColor: css('--ink'), backgroundColor: css('--ink'), pointRadius: 4, borderWidth: 2, yAxisID: 'y1' },
+    ],
+  },
+  options: { scales: {
+    y: { beginAtZero: true, title: { display: true, text: 'prompt tok/s' }, ticks: { callback: big } },
+    y1: { position: 'right', beginAtZero: true, grid: { display: false }, title: { display: true, text: 'TTFT (s)' } },
+  }},
+});
+
+const allDays = [...new Set(P.flatMap(p => (p.daily||[]).map(d => d.day)))].sort();
+new Chart(c_daily, {
+  type: 'line',
+  data: {
+    labels: allDays,
+    datasets: P.map(p => {
+      const byDay = Object.fromEntries((p.daily||[]).map(d => [d.day, d.med]));
+      return {
+        label: p.meta.name,
+        data: allDays.map(day => byDay[day] ?? null),
+        borderColor: p.meta.accent || '#888',
+        backgroundColor: p.meta.accent || '#888',
+        pointRadius: 2, borderWidth: 2, spanGaps: true, tension: .25,
+      };
+    }),
+  },
+  options: { interaction: { mode: 'index', intersect: false }, scales: { y: { beginAtZero: true, title: { display: true, text: 'tok/s' } } } },
+});
+
+const modelRows = P.flatMap(p => (p.by_model||[]).map(r => ({ prov: p.meta.name, accent: p.meta.accent, ...r })))
+  .sort((a, b) => (b.n || 0) - (a.n || 0));
+document.getElementById('t_models').innerHTML =
+  `<thead><tr><th>Provider</th><th>Model</th><th>Reqs</th><th>Med tok/s</th><th>7d Base</th><th>p90</th><th>Effective</th><th>Visible ch/s</th><th>Prompt Read</th><th>TTFT</th><th>Output</th><th>Cost</th></tr></thead><tbody>`
+  + modelRows.slice(0, 25).map(r =>
+    `<tr><td><span class="dot" style="background:${esc(r.accent||'#888')}"></span>${esc(r.prov)}</td>`
+    + `<td>${esc(r.k)}</td><td>${fmt(r.n)}</td><td><b>${fmt(r.med,1)}</b></td><td>${fmt(r.med_7d,1)}</td>`
+    + `<td>${fmt(r.p90,1)}</td><td>${fmt(r.eff,1)}</td><td>${r.vis_cps != null ? fmt(r.vis_cps,0) : '–'}</td>`
+    + `<td>${r.prompt_tps != null ? big(r.prompt_tps)+'/s' : '–'}</td>`
+    + `<td>${r.ttft != null ? fmt(r.ttft,2)+'s' : '–'}</td>`
+    + `<td>${big(r.out)}</td><td>$${fmt(r.cost,2)}</td></tr>`
+  ).join('') + '</tbody>';
+</script>
+</body>
+</html>
