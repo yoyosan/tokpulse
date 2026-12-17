@@ -18,7 +18,7 @@
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--ink);
   font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-main { max-width: 1240px; margin: 0 auto; padding: 28px 16px 60px; }
+main { max-width: 1480px; margin: 0 auto; padding: 28px 20px 60px; }
 h1 { font-size: 22px; margin: 0 0 2px; }
 h2 { font-size: 15px; margin: 0 0 6px; }
 .sub { color: var(--muted); margin: 0 0 20px; }
@@ -29,8 +29,8 @@ h2 { font-size: 15px; margin: 0 0 6px; }
 .chart { position: relative; height: 320px; width: 100%; }
 .chart.tall { height: 350px; }
 @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
-th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 12.5px; }
+th, td { text-align: right; padding: 6px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 th:first-child, td:first-child { text-align: left; }
 th { color: var(--muted); font-weight: 500; }
 th.sortable { cursor: pointer; user-select: none; transition: color 120ms ease; }
@@ -40,6 +40,12 @@ th.sortable[aria-sort="descending"] { color: var(--ink); }
 th.sortable[aria-sort="descending"]::after { content: ' ▼'; opacity: .85; }
 th.sortable[aria-sort="ascending"] { color: var(--ink); }
 th.sortable[aria-sort="ascending"]::after { content: ' ▲'; opacity: .85; }
+th[data-tip] { text-decoration: underline dotted var(--line); text-underline-offset: 3px; }
+#col-tip { position: fixed; z-index: 200; max-width: 310px; padding: 9px 12px; background: var(--card); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.22);
+  font-size: 12px; line-height: 1.45; pointer-events: none; opacity: 0; transition: opacity 100ms ease; }
+#col-tip.show { opacity: 1; }
+#col-tip b { display: block; margin-bottom: 2px; font-size: 12.5px; }
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
 .scroll { overflow-x: auto; }
 .rnav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 18px; padding: 8px 10px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
@@ -179,7 +185,33 @@ function makeSortable(table, defaultCol = -1, defaultDir = 'desc') {
     };
     th.addEventListener('click', toggle);
     th.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+    if (th.dataset.tip) bindColTip(th);
   });
+}
+
+const colTipEl = document.createElement('div');
+colTipEl.id = 'col-tip';
+document.body.appendChild(colTipEl);
+
+function bindColTip(th) {
+  const show = () => {
+    const label = th.textContent.trim();
+    colTipEl.innerHTML = `<b>${esc(label)}</b>${esc(th.dataset.tip)}`;
+    colTipEl.classList.add('show');
+    const r = th.getBoundingClientRect();
+    const tw = colTipEl.offsetWidth, thH = colTipEl.offsetHeight;
+    let left = r.left + r.width / 2 - tw / 2;
+    left = Math.max(10, Math.min(window.innerWidth - tw - 10, left));
+    let top = r.bottom + 8;
+    if (top + thH > window.innerHeight - 10) top = r.top - thH - 8;
+    colTipEl.style.left = left + 'px';
+    colTipEl.style.top = top + 'px';
+  };
+  const hide = () => colTipEl.classList.remove('show');
+  th.addEventListener('mouseenter', show);
+  th.addEventListener('mouseleave', hide);
+  th.addEventListener('focus', show);
+  th.addEventListener('blur', hide);
 }
 
 const tdNum = (v, html) => `<td data-v="${v == null ? '' : v}">${html}</td>`;
@@ -187,7 +219,22 @@ const tdTxt = (v, html) => `<td data-v="${esc(v)}">${html}</td>`;
 
 const tProv = document.getElementById('t_prov');
 tProv.innerHTML =
-  `<thead><tr><th data-type="text">Provider</th><th>Reqs</th><th>Med tok/s</th><th>7d Base</th><th>Long ≥500</th><th>Pure Decode</th><th>Effective</th><th>Visible ch/s</th><th>Prompt Read</th><th>TTFT</th><th>Cache Hit</th><th>Model %</th><th>Total Tokens</th><th>API Cost</th></tr></thead><tbody>`
+  `<thead><tr>`
+  + `<th data-type="text" data-tip="AI coding agent / harness. Click any provider name to open its deep-dive report.">Provider</th>`
+  + `<th data-tip="Cleaned requests with valid timing (≥0.3s duration, ≥20 output tokens, ≤600 tok/s).">Reqs</th>`
+  + `<th data-tip="Median end-to-end output speed (output tokens ÷ total request duration, including TTFT). Higher = faster.">Med tok/s</th>`
+  + `<th data-tip="Rolling 7-day median output speed baseline for this provider. Compare against live speed to spot throttling.">7d Base</th>`
+  + `<th data-tip="Median output speed on long replies (≥500 output tokens), where prompt-reading wait is tiny so true generation speed dominates.">Long ≥500</th>`
+  + `<th data-tip="Pure generation speed after the first streamed block / TTFT: output tokens ÷ (end − first_block). Higher = faster token streaming.">Pure Decode</th>`
+  + `<th data-tip="Real-world wall-clock speed: output tokens ÷ merged active time (model + local tools/harness). Closest to felt coding pace.">Effective</th>`
+  + `<th data-tip="Readable text characters displayed per second (excluding hidden reasoning tokens). Best apples-to-apples speed metric across different tokenizers.">Visible ch/s</th>`
+  + `<th data-tip="Prompt ingestion speed: total prompt tokens (including KV cache) ÷ TTFT. Shows a lower bound (≥) when TTFT isn't logged.">Prompt Read</th>`
+  + `<th data-tip="Median Time To First Token / first streamed block in seconds. Lower = snappier response start.">TTFT</th>`
+  + `<th data-tip="Share of prompt tokens served from KV cache instead of freshly prefilled. Higher = faster and ~90% cheaper.">Cache Hit</th>`
+  + `<th data-tip="Share of active session time spent waiting on the AI model vs running local tools or harness hooks.">Model %</th>`
+  + `<th data-tip="Total tokens processed (fresh input + KV-cache reads + cache writes + output tokens) across all logged requests.">Total Tokens</th>`
+  + `<th data-tip="Estimated API-equivalent cost at public pay-as-you-go list prices (accounting for KV-cache discounts).">API Cost</th>`
+  + `</tr></thead><tbody>`
   + P.map(p => {
     const t = p.totals, m = p.meta;
     const pReadVal = t.prompt_tps_med ?? t.prompt_rate_med;
@@ -350,7 +397,20 @@ const modelRows = P.flatMap(p => (p.by_model||[]).map(r => ({ prov: p.meta.name,
   .sort((a, b) => (b.n || 0) - (a.n || 0));
 const tModels = document.getElementById('t_models');
 tModels.innerHTML =
-  `<thead><tr><th data-type="text">Provider</th><th data-type="text">Model</th><th>Reqs</th><th>Med tok/s</th><th>7d Base</th><th>p90</th><th>Effective</th><th>Visible ch/s</th><th>Prompt Read</th><th>TTFT</th><th>Output</th><th>Cost</th></tr></thead><tbody>`
+  `<thead><tr>`
+  + `<th data-type="text" data-tip="AI coding agent / harness that logged this model.">Provider</th>`
+  + `<th data-type="text" data-tip="Exact model identifier recorded in the agent logs.">Model</th>`
+  + `<th data-tip="Cleaned requests with valid timing for this model.">Reqs</th>`
+  + `<th data-tip="Median end-to-end output speed (output tokens ÷ total request duration). Higher = faster.">Med tok/s</th>`
+  + `<th data-tip="Rolling 7-day median output speed baseline for this exact model.">7d Base</th>`
+  + `<th data-tip="90th percentile (fast-end) output speed for this model.">p90</th>`
+  + `<th data-tip="Wall-clock effective speed including local tool/harness gaps between turns.">Effective</th>`
+  + `<th data-tip="Readable characters shown on screen per second (excludes hidden thinking tokens).">Visible ch/s</th>`
+  + `<th data-tip="Median prompt-reading throughput (prompt tokens ÷ TTFT). Higher = faster context ingestion.">Prompt Read</th>`
+  + `<th data-tip="Median Time To First Token in seconds. Lower = snappier.">TTFT</th>`
+  + `<th data-tip="Total output tokens generated by this model.">Output</th>`
+  + `<th data-tip="Estimated API-equivalent cost across all logged requests for this model.">Cost</th>`
+  + `</tr></thead><tbody>`
   + modelRows.slice(0, 25).map(r =>
     `<tr>`
     + tdTxt(r.prov, `<span class="dot" style="background:${esc(r.accent||'#888')}"></span>${esc(r.prov)}`)

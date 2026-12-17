@@ -22,7 +22,7 @@
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--ink);
   font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-main { max-width: 1200px; margin: 0 auto; padding: 28px 16px 60px; }
+main { max-width: 1440px; margin: 0 auto; padding: 28px 20px 60px; }
 h1 { font-size: 22px; margin: 0 0 2px; }
 h2 { font-size: 15px; margin: 0 0 4px; }
 .sub { color: var(--muted); margin: 0 0 20px; }
@@ -57,6 +57,12 @@ th.sortable[aria-sort="descending"] { color: var(--ink); }
 th.sortable[aria-sort="descending"]::after { content: ' ▼'; opacity: .85; }
 th.sortable[aria-sort="ascending"] { color: var(--ink); }
 th.sortable[aria-sort="ascending"]::after { content: ' ▲'; opacity: .85; }
+th[data-tip] { text-decoration: underline dotted var(--line); text-underline-offset: 3px; }
+#col-tip { position: fixed; z-index: 200; max-width: 310px; padding: 9px 12px; background: var(--card); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.22);
+  font-size: 12px; line-height: 1.45; pointer-events: none; opacity: 0; transition: opacity 100ms ease; }
+#col-tip.show { opacity: 1; }
+#col-tip b { display: block; margin-bottom: 2px; font-size: 12.5px; }
 .scroll { overflow-x: auto; }
 .rnav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 18px; padding: 8px 10px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
 .rnav a { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 7px; font-size: 12.5px; font-weight: 500; text-decoration: none; color: var(--muted); transition: background 120ms ease, color 120ms ease; }
@@ -653,7 +659,33 @@ function makeSortable(table, defaultCol = -1, defaultDir = 'desc') {
     };
     th.addEventListener('click', toggle);
     th.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+    if (th.dataset.tip) bindColTip(th);
   });
+}
+
+const colTipEl = document.createElement('div');
+colTipEl.id = 'col-tip';
+document.body.appendChild(colTipEl);
+
+function bindColTip(th) {
+  const show = () => {
+    const label = th.textContent.trim();
+    colTipEl.innerHTML = `<b>${esc(label)}</b>${esc(th.dataset.tip)}`;
+    colTipEl.classList.add('show');
+    const r = th.getBoundingClientRect();
+    const tw = colTipEl.offsetWidth, thH = colTipEl.offsetHeight;
+    let left = r.left + r.width / 2 - tw / 2;
+    left = Math.max(10, Math.min(window.innerWidth - tw - 10, left));
+    let top = r.bottom + 8;
+    if (top + thH > window.innerHeight - 10) top = r.top - thH - 8;
+    colTipEl.style.left = left + 'px';
+    colTipEl.style.top = top + 'px';
+  };
+  const hide = () => colTipEl.classList.remove('show');
+  th.addEventListener('mouseenter', show);
+  th.addEventListener('mouseleave', hide);
+  th.addEventListener('focus', show);
+  th.addEventListener('blur', hide);
 }
 
 const tdNum = (v, html) => `<td data-v="${v == null ? '' : v}">${html}</td>`;
@@ -662,11 +694,17 @@ const tdTxt = (v, html) => `<td data-v="${esc(v)}">${html}</td>`;
 function renderTable(el, rows, firstLabel) {
   const showPrompt = rows.some(r => r.prompt_tps != null);
   const showDecode = rows.some(r => r.decode != null);
-  el.innerHTML = `<thead><tr><th data-type="text">${esc(firstLabel)}</th><th>reqs</th><th>med tok/s</th>`
-    + (showDecode ? '<th>decode</th>' : '')
-    + `<th>p90</th><th>eff</th>`
-    + (showPrompt ? '<th>prompt tok/s</th><th>TTFT</th>' : '')
-    + `<th>output</th><th>cost</th></tr></thead><tbody>`
+  el.innerHTML = `<thead><tr>`
+    + `<th data-type="text" data-tip="Group name (click to sort alphabetically).">${esc(firstLabel)}</th>`
+    + `<th data-tip="Cleaned requests with valid timing (≥0.3s, ≥20 output tokens, ≤600 tok/s).">reqs</th>`
+    + `<th data-tip="Median end-to-end output speed (output tokens ÷ total request duration). Higher = faster.">med tok/s</th>`
+    + (showDecode ? '<th data-tip="Pure generation speed after the first streamed block / TTFT. Higher = faster streaming.">decode</th>' : '')
+    + `<th data-tip="90th percentile (fast-end) output speed.">p90</th>`
+    + `<th data-tip="Real-world wall-clock speed including tool/harness gaps between turns.">eff</th>`
+    + (showPrompt ? '<th data-tip="Median prompt-reading speed (total prompt tokens ÷ TTFT). Higher = faster context ingestion.">prompt tok/s</th><th data-tip="Median Time To First Token in seconds. Lower = snappier.">TTFT</th>' : '')
+    + `<th data-tip="Total output tokens generated.">output</th>`
+    + `<th data-tip="Estimated API-equivalent cost at list prices across all logged requests.">cost</th>`
+    + `</tr></thead><tbody>`
     + rows.map(r => `<tr>`
       + tdTxt(r.k, esc(r.k))
       + tdNum(r.n, fmt(r.n))
