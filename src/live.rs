@@ -1,13 +1,13 @@
 use crate::config::{BarFormat, TokPulseConfig};
+use crate::db::{self, BlockOverview};
 use crate::engine::{
     diagnose_window, percentile, rolling_7d_baselines, slowest_tools, wall_effective,
 };
 use crate::model::{Diagnosis, ProviderId, RequestRecord};
-use crate::providers::{collect_provider, collect_provider_recent};
+use crate::providers::{collect_all_recent, collect_all_since};
 use jiff::{tz::TimeZone, Timestamp, ZonedDateTime};
-use rayon::prelude::*;
 use std::collections::HashMap;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const ACTIVE_WINDOW_SECS: f64 = 300.0; // 5 minutes
 pub const BURN_WINDOW_SECS: f64 = 1800.0; // 30 minutes
@@ -51,6 +51,7 @@ pub struct LiveSnapshot {
     pub active_provider: Option<ProviderId>,
     pub total_burn30_tokens: u64,
     pub total_burn30_usd: f64,
+    pub block_overview: BlockOverview,
 }
 
 impl LiveSnapshot {
@@ -167,19 +168,31 @@ impl LiveSnapshot {
 }
 
 pub fn compute_all_baselines() -> HashMap<ProviderId, HashMap<String, f64>> {
-    ProviderId::ALL
-        .par_iter()
-        .map(|&id| {
-            // Fast path: scan only files modified in the last 7 days first
-            let recent = collect_provider_recent(id, 7 * 86_400);
-            let recs = if recent.len() >= 5 {
-                recent
-            } else {
-                collect_provider(id)
-            };
-            (id, rolling_7d_baselines(&recs))
-        })
-        .collect()
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+
+    // Sync last 7 days of local agent logs into SQLite warehouse (idempotent, fast)
+    let cutoff = SystemTime::now().checked_sub(Duration::from_secs(7 * 86_400));
+    let recent_all = collect_all_since(cutoff);
+    db::upsert_records(&recent_all);
+
+    let mut from_db = db::baselines_from_db(now);
+    // Fallback for any provider with <5 recent reqs in DB
+    for id in ProviderId::ALL {
+        if let std::collections::hash_map::Entry::Vacant(e) = from_db.entry(id) {
+            let p_recs: Vec<RequestRecord> = recent_all
+                .iter()
+                .filter(|r| r.provider == id)
+                .cloned()
+                .collect();
+            if !p_recs.is_empty() {
+                e.insert(rolling_7d_baselines(&p_recs));
+            }
+        }
+    }
+    from_db
 }
 
 pub fn collect_live_snapshot(
@@ -192,10 +205,18 @@ pub fn collect_live_snapshot(
     let cut5 = now - ACTIVE_WINDOW_SECS;
     let cut30 = now - BURN_WINDOW_SECS;
 
+    let recent_all = collect_all_recent(BURN_WINDOW_SECS as u64 + 120);
+    db::upsert_records(&recent_all);
+
+    let mut by_provider: HashMap<ProviderId, Vec<RequestRecord>> = HashMap::new();
+    for r in recent_all {
+        by_provider.entry(r.provider).or_default().push(r);
+    }
+
     let mut providers: Vec<ProviderLiveState> = ProviderId::ALL
-        .par_iter()
+        .iter()
         .map(|&id| {
-            let mut recs = collect_provider_recent(id, BURN_WINDOW_SECS as u64 + 120);
+            let mut recs = by_provider.remove(&id).unwrap_or_default();
             recs.sort_by(|a, b| {
                 a.end
                     .partial_cmp(&b.end)
@@ -311,8 +332,10 @@ pub fn collect_live_snapshot(
         ProviderId::Claude => 0,
         ProviderId::Gemini => 1,
         ProviderId::Codex => 2,
-        ProviderId::Kimi => 3,
-        ProviderId::ZCode => 4,
+        ProviderId::DeepSeek => 3,
+        ProviderId::Kimi => 4,
+        ProviderId::ZCode => 5,
+        ProviderId::OpenCode => 6,
     });
 
     let active_provider = providers
@@ -327,12 +350,14 @@ pub fn collect_live_snapshot(
 
     let total_burn30_tokens = providers.iter().map(|p| p.burn30_tokens).sum();
     let total_burn30_usd = providers.iter().map(|p| p.burn30_usd).sum();
+    let block_overview = db::five_hour_block_overview(now);
 
     LiveSnapshot {
         providers,
         active_provider,
         total_burn30_tokens,
         total_burn30_usd,
+        block_overview,
     }
 }
 

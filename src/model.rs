@@ -6,17 +6,21 @@ pub enum ProviderId {
     Claude,
     Gemini,
     Codex,
+    DeepSeek,
     Kimi,
     ZCode,
+    OpenCode,
 }
 
 impl ProviderId {
-    pub const ALL: [ProviderId; 5] = [
+    pub const ALL: [ProviderId; 7] = [
         ProviderId::Claude,
         ProviderId::Gemini,
         ProviderId::Codex,
+        ProviderId::DeepSeek,
         ProviderId::Kimi,
         ProviderId::ZCode,
+        ProviderId::OpenCode,
     ];
 
     pub fn slug(&self) -> &'static str {
@@ -24,8 +28,10 @@ impl ProviderId {
             Self::Claude => "claude",
             Self::Gemini => "gemini",
             Self::Codex => "codex",
+            Self::DeepSeek => "deepseek",
             Self::Kimi => "kimi",
             Self::ZCode => "zcode",
+            Self::OpenCode => "opencode",
         }
     }
 
@@ -34,8 +40,10 @@ impl ProviderId {
             Self::Claude => "Claude Code",
             Self::Gemini => "Gemini (Antigravity)",
             Self::Codex => "Codex / ChatGPT",
+            Self::DeepSeek => "DeepSeek",
             Self::Kimi => "Kimi Code",
             Self::ZCode => "ZCode / GLM",
+            Self::OpenCode => "OpenCode",
         }
     }
 
@@ -44,8 +52,10 @@ impl ProviderId {
             Self::Claude => "✳",
             Self::Gemini => "✦",
             Self::Codex => "⬢",
+            Self::DeepSeek => "D",
             Self::Kimi => "K",
             Self::ZCode => "Z",
+            Self::OpenCode => "O",
         }
     }
 
@@ -54,8 +64,10 @@ impl ProviderId {
             Self::Claude => "#d97757",
             Self::Gemini => "#4e8cff",
             Self::Codex => "#10a37f",
+            Self::DeepSeek => "#4d6bfe",
             Self::Kimi => "#3b82f6",
             Self::ZCode => "#6366f1",
+            Self::OpenCode => "#0d9488",
         }
     }
 
@@ -64,8 +76,10 @@ impl ProviderId {
             Self::Claude => 16,
             Self::Gemini => 218,
             Self::Codex => 163,
+            Self::DeepSeek => 228,
             Self::Kimi => 217,
             Self::ZCode => 238,
+            Self::OpenCode => 174,
         }
     }
 
@@ -74,8 +88,10 @@ impl ProviderId {
             Self::Claude => "claude-",
             Self::Gemini => "gemini-",
             Self::Codex => "gpt-",
+            Self::DeepSeek => "deepseek-",
             Self::Kimi => "kimi-code/",
             Self::ZCode => "glm-",
+            Self::OpenCode => "",
         }
     }
 
@@ -101,14 +117,28 @@ impl ProviderId {
                     272_000
                 }
             }
+            Self::DeepSeek => 128_000,
             Self::Kimi => 256_000,
             Self::ZCode => 200_000,
+            Self::OpenCode => 200_000,
         }
     }
 
-    /// Approximate USD per 1M tokens: (fresh_input, output, cache_write, cache_read)
+    /// Approximate USD per 1M tokens (checking `~/.tokpulse/pricing.toml` overrides first):
+    /// `(fresh_input, output, cache_write, cache_read)`
     pub fn pricing(&self, model: &str) -> (f64, f64, f64, f64) {
+        crate::pricing::lookup_pricing(*self, model)
+    }
+
+    pub fn default_pricing(&self, model: &str) -> (f64, f64, f64, f64) {
         let ml = model.to_lowercase();
+        if ml.contains("deepseek") {
+            return if ml.contains("reasoner") || ml.contains("r1") {
+                (0.55, 2.19, 0.55, 0.14)
+            } else {
+                (0.28, 0.42, 0.28, 0.028)
+            };
+        }
         match self {
             Self::Claude => {
                 if ml.contains("fable") {
@@ -143,6 +173,7 @@ impl ProviderId {
                     (2.0, 10.0, 2.0, 0.15)
                 }
             }
+            Self::DeepSeek => (0.28, 0.42, 0.28, 0.028),
             Self::Kimi => (0.60, 2.50, 0.60, 0.15),
             Self::ZCode => {
                 if ml.contains("flash") {
@@ -151,6 +182,7 @@ impl ProviderId {
                     (1.40, 4.40, 1.40, 0.26)
                 }
             }
+            Self::OpenCode => (1.0, 4.0, 1.0, 0.10),
         }
     }
 }
@@ -262,6 +294,11 @@ impl RequestRecord {
             + self.cache_read_tokens as f64 * rcr
             + self.output_tokens as f64 * ro)
             / 1e6
+    }
+
+    pub fn cache_saved_usd(&self) -> f64 {
+        let (ri, _, _, rcr) = self.provider.pricing(&self.model);
+        self.cache_read_tokens as f64 * (ri - rcr).max(0.0) / 1e6
     }
 
     pub fn is_clean_speed(&self) -> bool {

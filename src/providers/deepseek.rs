@@ -1,0 +1,128 @@
+use super::{file_modified_since, iso_ts, ProviderAdapter};
+use crate::model::{ProviderId, RequestRecord};
+use rayon::prelude::*;
+use serde_json::Value;
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+use walkdir::WalkDir;
+
+/// Dedicated DeepSeek adapter for standalone DeepSeek CLI / harness JSONL logs (`~/.deepseek/`).
+/// In addition, `providers::collect_all_since` automatically routes any `deepseek*` model logged
+/// through Claude Code, OpenCode, ZCode, Codex, etc. into `ProviderId::DeepSeek`.
+pub struct DeepSeekAdapter;
+
+impl ProviderAdapter for DeepSeekAdapter {
+    fn id(&self) -> ProviderId {
+        ProviderId::DeepSeek
+    }
+
+    fn default_root(&self) -> Option<PathBuf> {
+        Some(dirs::home_dir()?.join(".deepseek"))
+    }
+
+    fn collect_since(&self, min_mtime: Option<SystemTime>) -> Vec<RequestRecord> {
+        let Some(root) = self.default_root() else {
+            return vec![];
+        };
+        if !root.is_dir() {
+            return vec![];
+        }
+        let files: Vec<PathBuf> = WalkDir::new(&root)
+            .into_iter()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.file_type().is_file()
+                    && e.path().extension().and_then(|s| s.to_str()) == Some("jsonl")
+                    && file_modified_since(e.path(), min_mtime)
+            })
+            .map(|e| e.into_path())
+            .collect();
+
+        files.par_iter().flat_map(|p| parse_jsonl(p)).collect()
+    }
+}
+
+fn parse_jsonl(path: &Path) -> Vec<RequestRecord> {
+    let Ok(f) = File::open(path) else {
+        return vec![];
+    };
+    let sid = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("deepseek")
+        .chars()
+        .take(12)
+        .collect::<String>();
+    let mut out = Vec::new();
+    for line in BufReader::new(f).lines().map_while(Result::ok) {
+        let Ok(v) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        let Some(usage) = v.get("usage") else {
+            continue;
+        };
+        let out_t = usage
+            .get("completion_tokens")
+            .or_else(|| usage.get("output_tokens"))
+            .and_then(|x| x.as_u64())
+            .unwrap_or(0);
+        if out_t == 0 {
+            continue;
+        }
+        let inp_t = usage
+            .get("prompt_tokens")
+            .or_else(|| usage.get("input_tokens"))
+            .and_then(|x| x.as_u64())
+            .unwrap_or(0);
+        let cr = usage
+            .get("prompt_cache_hit_tokens")
+            .or_else(|| usage.get("cache_read_input_tokens"))
+            .and_then(|x| x.as_u64())
+            .unwrap_or(0);
+        let reas = usage
+            .get("completion_tokens_details")
+            .and_then(|d| d.get("reasoning_tokens"))
+            .and_then(|x| x.as_u64())
+            .unwrap_or(0);
+        let dur = v
+            .get("duration_ms")
+            .or_else(|| v.get("durationMs"))
+            .and_then(|x| x.as_f64())
+            .map(|ms| ms / 1000.0)
+            .unwrap_or(0.0);
+        let end = v
+            .get("timestamp")
+            .and_then(|x| x.as_f64().or_else(|| x.as_str().and_then(iso_ts)))
+            .unwrap_or(0.0);
+        if dur <= 0.0 || end <= 0.0 {
+            continue;
+        }
+        let model = v
+            .get("model")
+            .and_then(|x| x.as_str())
+            .unwrap_or("deepseek-chat")
+            .to_string();
+        out.push(RequestRecord {
+            provider: ProviderId::DeepSeek,
+            start: end - dur,
+            end,
+            first_block: None,
+            output_tokens: out_t,
+            input_tokens: inp_t.saturating_sub(cr),
+            cache_read_tokens: cr,
+            cache_write_tokens: 0,
+            thinking_tokens: reas,
+            text_chars: 0,
+            model,
+            session_id: sid.clone(),
+            project: "deepseek".to_string(),
+            is_subagent: false,
+            tool_exec_sec: 0.0,
+            harness_sec: 0.0,
+            prev_tools: Vec::new(),
+        });
+    }
+    out
+}

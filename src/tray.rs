@@ -3,6 +3,7 @@ use crate::live::{
     collect_live_snapshot, compute_all_baselines, fmt_tokens, LiveSnapshot, ProviderLiveState,
 };
 use crate::model::ProviderId;
+use crate::notify::AlertManager;
 use crate::providers::collect_provider;
 use crate::report;
 use crate::settings::spawn_settings_server;
@@ -132,6 +133,11 @@ fn draw_brand_glyph(
                         lerp_u8(250, 252, t),
                     ),
                     Some(ProviderId::Codex) => (52, 211, 153),
+                    Some(ProviderId::DeepSeek) => (
+                        lerp_u8(96, 129, t),
+                        lerp_u8(140, 175, t),
+                        lerp_u8(255, 255, t),
+                    ),
                     Some(ProviderId::Kimi) => (
                         lerp_u8(96, 56, t),
                         lerp_u8(165, 189, t),
@@ -142,6 +148,7 @@ fn draw_brand_glyph(
                         lerp_u8(140, 132, t),
                         lerp_u8(248, 252, t),
                     ),
+                    Some(ProviderId::OpenCode) => (45, 212, 191),
                     None => (
                         lerp_u8(56, 52, t),
                         lerp_u8(189, 211, t),
@@ -158,6 +165,11 @@ fn draw_brand_glyph(
                         lerp_u8(238, 240, t),
                     ),
                     Some(ProviderId::Codex) => (10, 158, 108),
+                    Some(ProviderId::DeepSeek) => (
+                        lerp_u8(62, 92, t),
+                        lerp_u8(98, 134, t),
+                        lerp_u8(246, 254, t),
+                    ),
                     Some(ProviderId::Kimi) => (
                         lerp_u8(37, 46, t),
                         lerp_u8(99, 168, t),
@@ -168,6 +180,7 @@ fn draw_brand_glyph(
                         lerp_u8(86, 76, t),
                         lerp_u8(232, 240, t),
                     ),
+                    Some(ProviderId::OpenCode) => (13, 148, 136),
                     None => (
                         lerp_u8(12, 14, t),
                         lerp_u8(154, 174, t),
@@ -200,6 +213,20 @@ fn draw_brand_glyph(
                     let hex = (ax * 0.866_025 + ay * 0.5).max(ay);
                     smoothstep(0.88, 0.78, hex) * smoothstep(0.42, 0.52, hex)
                 }
+                Some(ProviderId::DeepSeek) => {
+                    // Bold geometric D
+                    let stem = box_alpha(nx, ny, -0.60, -0.32, -0.76, 0.76);
+                    let top = box_alpha(nx, ny, -0.58, 0.06, -0.76, -0.50);
+                    let bot = box_alpha(nx, ny, -0.58, 0.06, 0.50, 0.76);
+                    let rx = (nx - 0.02).max(0.0);
+                    let arc_r = (rx * rx / (0.64 * 0.64) + ny * ny / (0.76 * 0.76)).sqrt();
+                    let arc = if nx >= -0.02 {
+                        smoothstep(1.06, 0.94, arc_r) * smoothstep(0.56, 0.68, arc_r)
+                    } else {
+                        0.0
+                    };
+                    stem.max(top).max(bot).max(arc)
+                }
                 Some(ProviderId::Kimi) => {
                     let vert = box_alpha(nx, ny, -0.58, -0.28, -0.78, 0.78);
                     let upper = seg_alpha(nx, ny, -0.32, 0.02, 0.56, -0.74, 0.15);
@@ -211,6 +238,16 @@ fn draw_brand_glyph(
                     let bot = box_alpha(nx, ny, -0.62, 0.62, 0.48, 0.76);
                     let diag = seg_alpha(nx, ny, 0.54, -0.58, -0.54, 0.58, 0.15);
                     top.max(bot).max(diag)
+                }
+                Some(ProviderId::OpenCode) => {
+                    // Clean terminal frame + chevron `>`
+                    let outer = box_alpha(nx, ny, -0.76, 0.76, -0.76, 0.76);
+                    let inner = box_alpha(nx, ny, -0.54, 0.54, -0.54, 0.54);
+                    let frame = outer * (1.0 - inner);
+                    let c1 = seg_alpha(nx, ny, -0.28, -0.26, 0.06, 0.0, 0.11);
+                    let c2 = seg_alpha(nx, ny, 0.06, 0.0, -0.28, 0.26, 0.11);
+                    let bar = box_alpha(nx, ny, 0.14, 0.42, 0.16, 0.30);
+                    frame.max(c1).max(c2).max(bar)
                 }
                 None => {
                     let s1 = seg_alpha(nx, ny, -0.82, 0.08, -0.38, 0.08, 0.11);
@@ -519,6 +556,7 @@ struct MenuHandles {
     verdict_detail: MenuItem,
     providers: Vec<ProviderMenuHandles>,
     total_burn: MenuItem,
+    block_line: MenuItem,
     refresh_item: MenuItem,
 }
 
@@ -582,7 +620,9 @@ impl MenuHandles {
 
         let _ = menu.append(&PredefinedMenuItem::separator());
         let total_burn = MenuItem::new("30m total burn: 0 tok", false, None);
+        let block_line = MenuItem::new("5h block: idle", false, None);
         let _ = menu.append(&total_burn);
+        let _ = menu.append(&block_line);
 
         let _ = menu.append(&PredefinedMenuItem::separator());
         let _ = menu.append(&MenuItem::with_id(
@@ -626,6 +666,7 @@ impl MenuHandles {
             verdict_detail,
             providers,
             total_burn,
+            block_line,
             refresh_item,
         };
         handles.update(snap, cfg, false);
@@ -699,6 +740,31 @@ impl MenuHandles {
         } else {
             "30m total burn: 0 tok".to_string()
         });
+
+        let ov = &snap.block_overview;
+        self.block_line
+            .set_text(if !cfg.show_5h_block || ov.total_tokens == 0 {
+                "5h block: no recent activity".to_string()
+            } else {
+                let reset = ov
+                    .min_resets_in_secs
+                    .map(|s| {
+                        let m = (s / 60.0).round() as u64;
+                        if m >= 60 {
+                            format!(" · resets {}h {:02}m", m / 60, m % 60)
+                        } else {
+                            format!(" · resets {m}m")
+                        }
+                    })
+                    .unwrap_or_default();
+                format!(
+                    "5h block: {} tok · ${:.2} (saved ${:.2} cache){}",
+                    fmt_tokens(ov.total_tokens),
+                    ov.total_cost_usd,
+                    ov.total_cache_saved_usd,
+                    reset
+                )
+            });
 
         self.refresh_item.set_text(if refreshing {
             "Refreshing Reports && 7d Baselines…"
@@ -830,12 +896,14 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
 
     let mut latest_snap = initial_snap;
     let mut cfg = initial_cfg;
+    let mut alerts = AlertManager::default();
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
 
         match event {
             Event::UserEvent(UserEvent::Snapshot(snap)) => {
+                alerts.check_and_notify(&snap, &cfg);
                 apply_tray_state(
                     &tray_icon,
                     &mut menu_handles,

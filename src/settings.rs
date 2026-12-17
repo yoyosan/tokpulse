@@ -1,4 +1,5 @@
 use crate::config::{save_config, TokPulseConfig};
+use crate::{db, pricing};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, RwLock};
@@ -7,7 +8,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const SETTINGS_HTML: &str = include_str!("../assets/settings.html");
 
 /// Starts a strictly loopback-only (`127.0.0.1:0`) settings server with a per-session token.
-/// Returns the full URL to open in the user's browser.
 pub fn spawn_settings_server<F>(cfg: Arc<RwLock<TokPulseConfig>>, on_update: F) -> Option<String>
 where
     F: Fn(TokPulseConfig) + Send + Sync + 'static,
@@ -45,9 +45,7 @@ fn handle_conn<F>(
     F: Fn(TokPulseConfig) + Send + Sync + 'static,
 {
     let mut buf = [0u8; 8192];
-    let Ok(n) = stream.read(&mut buf) else {
-        return;
-    };
+    let Ok(n) = stream.read(&mut buf) else { return };
     if n == 0 {
         return;
     }
@@ -103,6 +101,62 @@ fn handle_conn<F>(
                     );
                 }
             }
+        }
+        ("GET", "/api/warehouse") => {
+            let stats = db::warehouse_stats();
+            let body = serde_json::to_string(&stats).unwrap_or_else(|_| "{}".to_string());
+            write_response(&mut stream, "200 OK", "application/json", &body);
+        }
+        ("POST", "/api/warehouse/vacuum") => match db::vacuum_db() {
+            Ok(()) => {
+                let stats = db::warehouse_stats();
+                let body = serde_json::to_string(&stats).unwrap_or_else(|_| "{}".to_string());
+                write_response(&mut stream, "200 OK", "application/json", &body);
+            }
+            Err(e) => write_response(
+                &mut stream,
+                "500 Internal Server Error",
+                "application/json",
+                &format!("{{\"error\":\"{e}\"}}"),
+            ),
+        },
+        ("POST", "/api/warehouse/export") => {
+            let out = dirs::home_dir()
+                .unwrap_or_else(|| std::path::PathBuf::from("."))
+                .join(".tokpulse")
+                .join("tokpulse-history.csv");
+            match db::export_csv(&out) {
+                Ok(count) => {
+                    let _ = open::that(&out);
+                    write_response(
+                        &mut stream,
+                        "200 OK",
+                        "application/json",
+                        &format!("{{\"rows\":{count},\"path\":\"{}\"}}", out.display()),
+                    );
+                }
+                Err(e) => write_response(
+                    &mut stream,
+                    "500 Internal Server Error",
+                    "application/json",
+                    &format!("{{\"error\":\"{e}\"}}"),
+                ),
+            }
+        }
+        ("POST", "/api/pricing/open") => {
+            let p = pricing::ensure_starter_pricing_file();
+            let _ = open::that(&p);
+            pricing::reload_pricing_overrides();
+            write_response(
+                &mut stream,
+                "200 OK",
+                "application/json",
+                &format!("{{\"path\":\"{}\"}}", p.display()),
+            );
+        }
+        ("POST", "/api/pricing/reload") => {
+            pricing::reload_pricing_overrides();
+            write_response(&mut stream, "200 OK", "application/json", "{\"ok\":true}");
         }
         _ => {
             write_response(&mut stream, "404 Not Found", "text/plain", "Not Found");

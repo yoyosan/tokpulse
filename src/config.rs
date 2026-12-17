@@ -32,6 +32,14 @@ pub struct TokPulseConfig {
     pub show_health_badge: bool,
     #[serde(default = "default_true")]
     pub multi_model_bar: bool,
+    #[serde(default = "default_true")]
+    pub show_5h_block: bool,
+    #[serde(default = "default_true")]
+    pub notify_model_slow: bool,
+    #[serde(default = "default_true")]
+    pub notify_compaction: bool,
+    #[serde(default)]
+    pub notify_cache_bust: bool,
     #[serde(default)]
     pub bar_format: BarFormat,
     #[serde(default = "default_poll_secs")]
@@ -53,6 +61,10 @@ impl Default for TokPulseConfig {
             colorful_icons: true,
             show_health_badge: true,
             multi_model_bar: true,
+            show_5h_block: true,
+            notify_model_slow: true,
+            notify_compaction: true,
+            notify_cache_bust: false,
             bar_format: BarFormat::CleanTps,
             poll_secs: 3,
         }

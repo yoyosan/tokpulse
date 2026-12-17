@@ -8,7 +8,8 @@
     :root {
       --bg: #f4f5f8;
       --card: #ffffff;
-      --border: rgba(0, 0, 0, 0.10);
+      --sub: #f3f4f6;
+      --border: rgba(0, 0, 0, 0.11);
       --fg: #111827;
       --muted: #4b5563;
       --accent: #1d4ed8;
@@ -19,6 +20,7 @@
       :root:not([data-theme="light"]) {
         --bg: #0f1116;
         --card: #1b1d23;
+        --sub: #14161c;
         --border: rgba(255, 255, 255, 0.12);
         --fg: #f3f4f6;
         --muted: #a8b0be;
@@ -30,6 +32,7 @@
     :root[data-theme="dark"] {
       --bg: #0f1116;
       --card: #1b1d23;
+      --sub: #14161c;
       --border: rgba(255, 255, 255, 0.12);
       --fg: #f3f4f6;
       --muted: #a8b0be;
@@ -46,7 +49,7 @@
       color: var(--fg);
       line-height: 1.5;
     }
-    .wrap { max-width: 560px; margin: 0 auto; }
+    .wrap { max-width: 600px; margin: 0 auto; }
     header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
     h1 { font-size: 20px; margin: 0; letter-spacing: -0.02em; }
     .badge {
@@ -64,6 +67,8 @@
       padding: 18px 20px;
       margin-bottom: 14px;
     }
+    .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; margin-bottom: 14px; }
+    .grid2 .card { margin-bottom: 0; }
     .section-title {
       font-size: 11px;
       text-transform: uppercase;
@@ -84,8 +89,8 @@
     .row:last-of-type { padding-bottom: 2px; }
     .label { font-size: 14px; font-weight: 500; }
     .desc { font-size: 12px; color: var(--muted); margin-top: 2px; }
-    .seg { display: flex; gap: 6px; flex-wrap: wrap; }
-    .seg button {
+    .seg, .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    button {
       border: 1px solid var(--border);
       background: transparent;
       color: var(--fg);
@@ -95,11 +100,12 @@
       font-weight: 500;
       cursor: pointer;
     }
-    .seg button.active {
+    button.active {
       background: var(--accent);
       border-color: var(--accent);
       color: var(--accent-fg);
     }
+    button.btn-sub { background: var(--sub); }
     input[type="checkbox"] {
       width: 18px;
       height: 18px;
@@ -114,12 +120,8 @@
       padding: 6px 10px;
       font-size: 13px;
     }
-    .footer {
-      text-align: center;
-      font-size: 12px;
-      color: var(--muted);
-      margin-top: 16px;
-    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    .footer { text-align: center; font-size: 12px; color: var(--muted); margin-top: 16px; }
     .saved {
       position: fixed;
       bottom: 18px;
@@ -143,7 +145,7 @@
     <header>
       <div>
         <h1>TokPulse Settings</h1>
-        <div class="desc">Changes apply live to your menu bar &amp; dropdown</div>
+        <div class="desc">Changes apply live to your menu bar, dropdown &amp; alerts</div>
       </div>
       <span class="badge">100% Local</span>
     </header>
@@ -181,7 +183,7 @@
     </div>
 
     <div class="card">
-      <div class="section-title">Menu Bar Display</div>
+      <div class="section-title">Menu Bar &amp; Dropdown</div>
       <div class="row" style="flex-direction:column; align-items:flex-start;">
         <div>
           <div class="label">Number Format (1 Active Model)</div>
@@ -196,14 +198,17 @@
       <div class="row">
         <div>
           <div class="label">Multi-Model Side-by-Side</div>
-          <div class="desc">When 2+ agents run concurrently, show top 2 icons &amp; speeds side-by-side (+N overflow)</div>
+          <div class="desc">Show top 2 concurrent icons &amp; speeds side-by-side (+N overflow)</div>
         </div>
         <input type="checkbox" id="chk-multi" onchange="setVal('multi_model_bar', this.checked)" />
       </div>
-    </div>
-
-    <div class="card">
-      <div class="section-title">Polling</div>
+      <div class="row">
+        <div>
+          <div class="label">Show 5-Hour Block &amp; Cache Savings</div>
+          <div class="desc">Display rolling 5h window reset &amp; KV-cache savings in dropdown</div>
+        </div>
+        <input type="checkbox" id="chk-block" onchange="setVal('show_5h_block', this.checked)" />
+      </div>
       <div class="row">
         <div>
           <div class="label">Refresh Interval</div>
@@ -218,7 +223,52 @@
       </div>
     </div>
 
-    <div class="footer">Saved automatically to <code>~/.tokpulse/config.json</code> (0600 permissions)</div>
+    <div class="card">
+      <div class="section-title">Smart OS Notifications (15m Cooldown)</div>
+      <div class="row">
+        <div>
+          <div class="label">🔴 Model Throttled Alert</div>
+          <div class="desc">Notify when speed drops &gt;35% below that model's 7-day baseline</div>
+        </div>
+        <input type="checkbox" id="chk-n-slow" onchange="setVal('notify_model_slow', this.checked)" />
+      </div>
+      <div class="row">
+        <div>
+          <div class="label">🟠 Context Compaction Warning</div>
+          <div class="desc">Notify when an active session crosses 80% context window fill</div>
+        </div>
+        <input type="checkbox" id="chk-n-comp" onchange="setVal('notify_compaction', this.checked)" />
+      </div>
+      <div class="row">
+        <div>
+          <div class="label">🟠 KV-Cache Bust Alert</div>
+          <div class="desc">Notify if cache hit drops &lt;55% on large (&gt;15k) prompts</div>
+        </div>
+        <input type="checkbox" id="chk-n-cache" onchange="setVal('notify_cache_bust', this.checked)" />
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div class="card">
+        <div class="section-title">Local SQLite Warehouse</div>
+        <div id="db-info" class="desc" style="margin-bottom:10px;">Loading history.db stats…</div>
+        <div class="actions">
+          <button class="btn-sub" onclick="exportCsv()">Export CSV</button>
+          <button class="btn-sub" onclick="vacuumDb()">Vacuum DB</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-title">Custom Pricing (pricing.toml)</div>
+        <div class="desc" style="margin-bottom:10px;">Override model rates or add $0 local Ollama / vLLM models.</div>
+        <div class="actions">
+          <button class="btn-sub" onclick="openPricing()">Edit pricing.toml…</button>
+          <button class="btn-sub" onclick="reloadPricing()">Reload</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer">Saved automatically to <code class="mono">~/.tokpulse/config.json</code> (0600 permissions)</div>
   </div>
   <div id="toast" class="saved">✓ Applied live</div>
 
@@ -227,18 +277,25 @@
     let cfg = {};
 
     async function load() {
-      const r = await fetch(`/api/config?token=${TOKEN}`);
-      cfg = await r.json();
+      const [cr, wr] = await Promise.all([
+        fetch(`/api/config?token=${TOKEN}`),
+        fetch(`/api/warehouse?token=${TOKEN}`),
+      ]);
+      cfg = await cr.json();
       syncUI();
+      renderWarehouse(await wr.json());
+    }
+
+    function renderWarehouse(w) {
+      const mb = (w.size_bytes / (1024 * 1024)).toFixed(2);
+      document.getElementById('db-info').innerHTML =
+        `<strong>${w.total_requests.toLocaleString()}</strong> requests preserved across <strong>${w.retained_days}</strong> days (${mb} MB)`;
     }
 
     function syncUI() {
       const th = cfg.theme || 'system';
-      if (th === 'system') {
-        document.documentElement.removeAttribute('data-theme');
-      } else {
-        document.documentElement.setAttribute('data-theme', th);
-      }
+      if (th === 'system') document.documentElement.removeAttribute('data-theme');
+      else document.documentElement.setAttribute('data-theme', th);
       for (const t of ['system', 'light', 'dark']) {
         document.getElementById('theme-' + t).classList.toggle('active', th === t);
       }
@@ -246,6 +303,10 @@
       document.getElementById('icon-mono').classList.toggle('active', !cfg.colorful_icons);
       document.getElementById('chk-health').checked = !!cfg.show_health_badge;
       document.getElementById('chk-multi').checked = !!cfg.multi_model_bar;
+      document.getElementById('chk-block').checked = !!cfg.show_5h_block;
+      document.getElementById('chk-n-slow').checked = !!cfg.notify_model_slow;
+      document.getElementById('chk-n-comp').checked = !!cfg.notify_compaction;
+      document.getElementById('chk-n-cache').checked = !!cfg.notify_cache_bust;
       for (const k of ['clean_tps', 'out_prompt', 'out_eff']) {
         document.getElementById('fmt-' + k).classList.toggle('active', cfg.bar_format === k);
       }
@@ -253,6 +314,14 @@
     }
 
     let toastTimer = null;
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.remove('show'), 1800);
+    }
+
     async function setVal(key, val) {
       cfg[key] = val;
       syncUI();
@@ -261,10 +330,29 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(cfg),
       });
-      const t = document.getElementById('toast');
-      t.classList.add('show');
-      clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => t.classList.remove('show'), 1500);
+      showToast('✓ Applied live');
+    }
+
+    async function exportCsv() {
+      const r = await fetch(`/api/warehouse/export?token=${TOKEN}`, { method: 'POST' });
+      const d = await r.json();
+      showToast(`✓ Exported ${d.rows} rows to CSV`);
+    }
+
+    async function vacuumDb() {
+      const r = await fetch(`/api/warehouse/vacuum?token=${TOKEN}`, { method: 'POST' });
+      renderWarehouse(await r.json());
+      showToast('✓ Database compacted');
+    }
+
+    async function openPricing() {
+      await fetch(`/api/pricing/open?token=${TOKEN}`, { method: 'POST' });
+      showToast('✓ Opened pricing.toml');
+    }
+
+    async function reloadPricing() {
+      await fetch(`/api/pricing/reload?token=${TOKEN}`, { method: 'POST' });
+      showToast('✓ Pricing rules reloaded');
     }
 
     load();

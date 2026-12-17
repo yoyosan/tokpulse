@@ -1,10 +1,13 @@
 mod autostart;
 mod config;
+mod db;
 mod engine;
 mod live;
 #[cfg(target_os = "macos")]
 mod macos_menu;
 mod model;
+mod notify;
+mod pricing;
 mod providers;
 mod report;
 mod settings;
@@ -71,6 +74,14 @@ enum Commands {
     Autostart {
         #[arg(value_enum)]
         action: AutostartAction,
+    },
+    /// Show active 5-hour rolling session blocks, reset timers & KV-cache savings
+    Blocks,
+    /// Show daily throughput, cache hit rate, spend & KV-cache savings from history.db
+    Daily {
+        /// Number of days to display (default: 7)
+        #[arg(short, long, default_value_t = 7)]
+        days: usize,
     },
 }
 
@@ -197,6 +208,76 @@ fn main() {
             if let Err(e) = autostart::run_autostart(action) {
                 eprintln!("error: {e}");
                 std::process::exit(1);
+            }
+        }
+        Commands::Blocks => {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs_f64())
+                .unwrap_or(0.0);
+            let recent = providers::collect_all_recent(db::FIVE_HOURS_SECS as u64 + 60);
+            db::upsert_records(&recent);
+            let ov = db::five_hour_block_overview(now);
+            println!("TokPulse — Active 5-Hour Rolling Blocks\n");
+            if ov.providers.is_empty() {
+                println!("  No requests in the last 5 hours.");
+            } else {
+                for p in &ov.providers {
+                    let frac = (1.0 - p.resets_in_secs / db::FIVE_HOURS_SECS).clamp(0.0, 1.0);
+                    let filled = (frac * 10.0).round() as usize;
+                    let bar = format!("{}{}", "█".repeat(filled), "░".repeat(10 - filled));
+                    let mins = (p.resets_in_secs / 60.0).round() as u64;
+                    let rem = if mins >= 60 {
+                        format!("{}h {:02}m left", mins / 60, mins % 60)
+                    } else {
+                        format!("{mins}m left")
+                    };
+                    println!(
+                        "  {:<22} [{}] {:>12}  reqs: {:>4}  med: {:>5} t/s  cost: ${:.2} (saved ${:.2})",
+                        p.provider.display_name(),
+                        bar,
+                        rem,
+                        p.reqs,
+                        fmt_opt(p.med_tps, 0),
+                        p.cost_usd,
+                        p.cache_saved_usd
+                    );
+                }
+                println!(
+                    "\n  Total (5h): {} tok · ${:.2} (saved ${:.2} via KV cache)",
+                    live::fmt_tokens(ov.total_tokens),
+                    ov.total_cost_usd,
+                    ov.total_cache_saved_usd
+                );
+            }
+        }
+        Commands::Daily { days } => {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs_f64())
+                .unwrap_or(0.0);
+            let cutoff =
+                SystemTime::now().checked_sub(std::time::Duration::from_secs(days as u64 * 86_400));
+            let recent = providers::collect_all_since(cutoff);
+            db::upsert_records(&recent);
+            let rows = db::daily_summary(days, now);
+            println!(
+                "{:<12} {:>6} {:>9} {:>8} {:>9} {:>12}",
+                "Date", "Reqs", "Med TPS", "Cache%", "Cost", "Cache Saved"
+            );
+            println!("{}", "-".repeat(62));
+            for r in rows {
+                let flag = if r.is_slow_day { " 🔴" } else { "" };
+                println!(
+                    "{:<12} {:>6} {:>9} {:>7.0}% {:>8.2} {:>11.2}{}",
+                    r.day,
+                    r.reqs,
+                    fmt_opt(r.med_tps, 1),
+                    r.cache_hit_pct,
+                    r.cost_usd,
+                    r.cache_saved_usd,
+                    flag
+                );
             }
         }
     }
