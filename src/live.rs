@@ -60,6 +60,36 @@ impl LiveSnapshot {
         self.providers.iter().find(|p| p.id == id)
     }
 
+    /// Returns a view of this snapshot restricted to the providers enabled in `cfg`.
+    pub fn filtered_for(&self, cfg: &TokPulseConfig) -> LiveSnapshot {
+        let providers: Vec<ProviderLiveState> = self
+            .providers
+            .iter()
+            .filter(|p| cfg.is_provider_enabled(p.id))
+            .cloned()
+            .collect();
+        let active_provider = providers
+            .iter()
+            .filter(|p| p.active)
+            .max_by(|a, b| {
+                a.latest_end
+                    .partial_cmp(&b.latest_end)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .map(|p| p.id);
+        let total_burn30_tokens = providers
+            .iter()
+            .fold(0u64, |acc, p| acc.saturating_add(p.burn30_tokens));
+        let total_burn30_usd = providers.iter().map(|p| p.burn30_usd).sum();
+        LiveSnapshot {
+            providers,
+            active_provider,
+            total_burn30_tokens,
+            total_burn30_usd,
+            block_overview: self.block_overview.clone(),
+        }
+    }
+
     /// All currently active providers (last 5m), ordered most recently active first.
     pub fn active_providers(&self) -> Vec<&ProviderLiveState> {
         let mut active: Vec<&ProviderLiveState> =

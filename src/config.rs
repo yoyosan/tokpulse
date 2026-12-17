@@ -1,3 +1,4 @@
+use crate::model::ProviderId;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -44,6 +45,8 @@ pub struct TokPulseConfig {
     pub bar_format: BarFormat,
     #[serde(default = "default_poll_secs")]
     pub poll_secs: u64,
+    #[serde(default = "default_enabled_providers")]
+    pub enabled_providers: Vec<ProviderId>,
 }
 
 fn default_true() -> bool {
@@ -52,6 +55,16 @@ fn default_true() -> bool {
 
 fn default_poll_secs() -> u64 {
     3
+}
+
+fn default_enabled_providers() -> Vec<ProviderId> {
+    vec![ProviderId::Claude, ProviderId::Gemini, ProviderId::Codex]
+}
+
+impl TokPulseConfig {
+    pub fn is_provider_enabled(&self, id: ProviderId) -> bool {
+        self.enabled_providers.contains(&id)
+    }
 }
 
 impl Default for TokPulseConfig {
@@ -67,6 +80,7 @@ impl Default for TokPulseConfig {
             notify_cache_bust: false,
             bar_format: BarFormat::CleanTps,
             poll_secs: 3,
+            enabled_providers: default_enabled_providers(),
         }
     }
 }
@@ -123,6 +137,12 @@ mod tests {
         assert_eq!(partial.bar_format, BarFormat::CleanTps);
         assert!(partial.show_5h_block);
         assert_eq!(partial.poll_secs, 3);
+        assert_eq!(
+            partial.enabled_providers,
+            vec![ProviderId::Claude, ProviderId::Gemini, ProviderId::Codex]
+        );
+        assert!(partial.is_provider_enabled(ProviderId::Claude));
+        assert!(!partial.is_provider_enabled(ProviderId::Kimi));
 
         let full = TokPulseConfig {
             theme: ThemeMode::Dark,

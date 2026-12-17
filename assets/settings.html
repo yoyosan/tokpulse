@@ -224,6 +224,59 @@
     </div>
 
     <div class="card">
+      <div class="section-title">Tracked Providers (Menu Bar &amp; Dropdown)</div>
+      <div class="row">
+        <div>
+          <div class="label">Claude Code</div>
+          <div class="desc">Show Claude Code in the menu bar &amp; dropdown</div>
+        </div>
+        <input type="checkbox" id="prov-claude" onchange="toggleProvider('claude', this.checked)" />
+      </div>
+      <div class="row">
+        <div>
+          <div class="label">Gemini (Antigravity)</div>
+          <div class="desc">Show Gemini / Antigravity in the menu bar &amp; dropdown</div>
+        </div>
+        <input type="checkbox" id="prov-gemini" onchange="toggleProvider('gemini', this.checked)" />
+      </div>
+      <div class="row">
+        <div>
+          <div class="label">Codex / ChatGPT</div>
+          <div class="desc">Show Codex / ChatGPT in the menu bar &amp; dropdown</div>
+        </div>
+        <input type="checkbox" id="prov-codex" onchange="toggleProvider('codex', this.checked)" />
+      </div>
+      <div class="row">
+        <div>
+          <div class="label">DeepSeek</div>
+          <div class="desc">Show DeepSeek (standalone &amp; cross-harness routed)</div>
+        </div>
+        <input type="checkbox" id="prov-deepseek" onchange="toggleProvider('deepseek', this.checked)" />
+      </div>
+      <div class="row">
+        <div>
+          <div class="label">Kimi Code</div>
+          <div class="desc">Show Kimi Code in the menu bar &amp; dropdown</div>
+        </div>
+        <input type="checkbox" id="prov-kimi" onchange="toggleProvider('kimi', this.checked)" />
+      </div>
+      <div class="row">
+        <div>
+          <div class="label">ZCode / GLM</div>
+          <div class="desc">Show ZCode / GLM in the menu bar &amp; dropdown</div>
+        </div>
+        <input type="checkbox" id="prov-zcode" onchange="toggleProvider('zcode', this.checked)" />
+      </div>
+      <div class="row">
+        <div>
+          <div class="label">OpenCode</div>
+          <div class="desc">Show OpenCode in the menu bar &amp; dropdown</div>
+        </div>
+        <input type="checkbox" id="prov-opencode" onchange="toggleProvider('opencode', this.checked)" />
+      </div>
+    </div>
+
+    <div class="card">
       <div class="section-title">Smart OS Notifications (15m Cooldown)</div>
       <div class="row">
         <div>
@@ -311,6 +364,22 @@
         document.getElementById('fmt-' + k).classList.toggle('active', cfg.bar_format === k);
       }
       document.getElementById('sel-poll').value = String(cfg.poll_secs || 3);
+      const enabled = Array.isArray(cfg.enabled_providers)
+        ? cfg.enabled_providers
+        : ['claude', 'gemini', 'codex'];
+      for (const p of ['claude', 'gemini', 'codex', 'deepseek', 'kimi', 'zcode', 'opencode']) {
+        const el = document.getElementById('prov-' + p);
+        if (el) el.checked = enabled.includes(p);
+      }
+    }
+
+    const ALL_PROVIDERS = ['claude', 'gemini', 'codex', 'deepseek', 'kimi', 'zcode', 'opencode'];
+    async function toggleProvider(slug, checked) {
+      const cur = Array.isArray(cfg.enabled_providers)
+        ? [...cfg.enabled_providers]
+        : ['claude', 'gemini', 'codex'];
+      const next = ALL_PROVIDERS.filter(p => p === slug ? checked : cur.includes(p));
+      await setVal('enabled_providers', next);
     }
 
     let toastTimer = null;

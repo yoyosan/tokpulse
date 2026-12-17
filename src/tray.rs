@@ -548,6 +548,7 @@ struct ProviderMenuHandles {
 struct MenuHandles {
     #[cfg(target_os = "macos")]
     ns_menu_ptr: *mut std::ffi::c_void,
+    visible_providers: Vec<ProviderId>,
     verdict_headline: MenuItem,
     verdict_detail: MenuItem,
     providers: Vec<ProviderMenuHandles>,
@@ -588,24 +589,38 @@ fn apply_submenu_row(
     }
 }
 
+fn enabled_provider_names(cfg: &TokPulseConfig) -> String {
+    let names: Vec<&str> = ProviderId::ALL
+        .iter()
+        .copied()
+        .filter(|id| cfg.is_provider_enabled(*id))
+        .map(|id| id.display_name())
+        .collect();
+    if names.is_empty() {
+        "No providers enabled (open Settings…)".to_string()
+    } else {
+        format!("Monitoring {}", names.join(" · "))
+    }
+}
+
 impl MenuHandles {
     fn build(snap: &LiveSnapshot, cfg: &TokPulseConfig) -> (Menu, Self) {
+        let filtered = snap.filtered_for(cfg);
         let menu = Menu::new();
         let m = cmd_mod();
 
         let verdict_headline = MenuItem::new("⚡ All agents idle (last 5 min)", false, None);
-        let verdict_detail = MenuItem::new(
-            "     Monitoring Claude · Gemini · Codex · DeepSeek · Kimi · ZCode · OpenCode",
-            false,
-            None,
-        );
+        let verdict_detail =
+            MenuItem::new(format!("     {}", enabled_provider_names(cfg)), false, None);
         let _ = menu.append(&verdict_headline);
         let _ = menu.append(&verdict_detail);
         let _ = menu.append(&PredefinedMenuItem::separator());
 
-        let mut providers = Vec::with_capacity(ProviderId::ALL.len());
-        for (idx, p) in snap.providers.iter().enumerate() {
+        let mut visible_providers = Vec::new();
+        let mut providers = Vec::with_capacity(filtered.providers.len());
+        for (idx, p) in filtered.providers.iter().enumerate() {
             let _ = idx;
+            visible_providers.push(p.id);
             let submenu = Submenu::new(provider_row_label(p), true);
             populate_provider_submenu(&submenu, p);
             let _ = menu.append(&submenu);
@@ -663,6 +678,7 @@ impl MenuHandles {
         let mut handles = Self {
             #[cfg(target_os = "macos")]
             ns_menu_ptr,
+            visible_providers,
             verdict_headline,
             verdict_detail,
             providers,
@@ -670,7 +686,7 @@ impl MenuHandles {
             block_line,
             refresh_item,
         };
-        handles.update(snap, cfg, false);
+        handles.update(&filtered, cfg, false);
         (menu, handles)
     }
 
@@ -700,9 +716,8 @@ impl MenuHandles {
         } else {
             self.verdict_headline
                 .set_text("⚡ All agents idle (last 5 min)");
-            self.verdict_detail.set_text(
-                "     Monitoring Claude · Gemini · Codex · DeepSeek · Kimi · ZCode · OpenCode",
-            );
+            self.verdict_detail
+                .set_text(format!("     {}", enabled_provider_names(cfg)));
         }
 
         for h in &mut self.providers {
@@ -804,26 +819,34 @@ fn apply_tray_state(
     cfg: &TokPulseConfig,
     refreshing: bool,
 ) {
-    let icon = render_tray_icon(snap, cfg);
+    let filtered = snap.filtered_for(cfg);
+    let desired: Vec<ProviderId> = filtered.providers.iter().map(|p| p.id).collect();
+    if desired != handles.visible_providers {
+        let (new_menu, new_handles) = MenuHandles::build(snap, cfg);
+        tray_icon.set_menu(Some(Box::new(new_menu)));
+        *handles = new_handles;
+    }
+
+    let icon = render_tray_icon(&filtered, cfg);
     #[cfg(target_os = "macos")]
     {
         let use_template =
-            !cfg.colorful_icons && !(cfg.show_health_badge && snap.active_provider.is_some());
+            !cfg.colorful_icons && !(cfg.show_health_badge && filtered.active_provider.is_some());
         if use_template {
             let _ = tray_icon.set_icon_templated(Some(icon));
         } else {
             let _ = tray_icon.set_icon(Some(icon));
         }
-        tray_icon.set_title(Some(snap.bar_title_for(cfg)));
+        tray_icon.set_title(Some(filtered.bar_title_for(cfg)));
     }
     #[cfg(not(target_os = "macos"))]
     {
         let _ = tray_icon.set_icon(Some(icon));
         #[cfg(target_os = "linux")]
-        tray_icon.set_title(Some(snap.bar_title_for(cfg)));
+        tray_icon.set_title(Some(filtered.bar_title_for(cfg)));
     }
-    let _ = tray_icon.set_tooltip(Some(snap.tooltip_for(cfg)));
-    handles.update(snap, cfg, refreshing);
+    let _ = tray_icon.set_tooltip(Some(filtered.tooltip_for(cfg)));
+    handles.update(&filtered, cfg, refreshing);
 }
 
 pub fn run_tray(poll_secs_override: Option<u64>) {
@@ -858,24 +881,25 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
         collect_live_snapshot(&b)
     };
 
+    let initial_filtered = initial_snap.filtered_for(&initial_cfg);
     let (initial_menu, mut menu_handles) = MenuHandles::build(&initial_snap, &initial_cfg);
-    let icon = render_tray_icon(&initial_snap, &initial_cfg);
+    let icon = render_tray_icon(&initial_filtered, &initial_cfg);
 
     #[allow(unused_mut)]
     let mut builder = TrayIconBuilder::new()
         .with_menu(Box::new(initial_menu))
-        .with_tooltip(initial_snap.tooltip());
+        .with_tooltip(initial_filtered.tooltip_for(&initial_cfg));
 
     #[cfg(target_os = "macos")]
     {
         let use_template = !initial_cfg.colorful_icons
-            && !(initial_cfg.show_health_badge && initial_snap.active_provider.is_some());
+            && !(initial_cfg.show_health_badge && initial_filtered.active_provider.is_some());
         builder = if use_template {
             builder.with_icon_templated(icon)
         } else {
             builder.with_icon(icon)
         }
-        .with_title(initial_snap.bar_title_for(&initial_cfg));
+        .with_title(initial_filtered.bar_title_for(&initial_cfg));
     }
     #[cfg(not(target_os = "macos"))]
     {
