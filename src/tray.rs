@@ -15,6 +15,7 @@ use tao::event::Event;
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 #[cfg(target_os = "macos")]
 use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
+use tray_icon::menu::accelerator::{Accelerator, Code, Modifiers};
 use tray_icon::menu::{
     Icon as MenuIcon, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
 };
@@ -235,7 +236,8 @@ fn render_menu_icon(
     health: Option<HealthLevel>,
     cfg: &TokPulseConfig,
 ) -> MenuIcon {
-    const N: usize = 32;
+    // 36x36 is exact 2x Retina for muda's 18x18pt menu icon slot on macOS
+    const N: usize = 36;
     let mut rgba = vec![0u8; N * N * 4];
     draw_brand_glyph(
         &mut rgba,
@@ -248,7 +250,7 @@ fn render_menu_icon(
         cfg.colorful_icons,
         cfg.show_health_badge,
     );
-    MenuIcon::from_rgba(rgba, N as u32, N as u32).expect("valid 32x32 menu icon")
+    MenuIcon::from_rgba(rgba, N as u32, N as u32).expect("valid 36x36 menu icon")
 }
 
 /// Renders the menu bar icon — either a single 32×32 brand icon (with health badge),
@@ -358,20 +360,137 @@ fn provider_row_label(p: &ProviderLiveState) -> String {
             .unwrap_or_default();
         format!("{}  —  {spd} · {eff}{pr}", p.id.display_name())
     } else if let Some(b) = p.base_7d {
-        format!("{}  —  idle ({b:.0} 7d)", p.id.display_name())
+        format!("{}  —  idle · {b:.0} 7d", p.id.display_name())
     } else {
         format!("{}  —  idle", p.id.display_name())
     }
 }
 
+fn cmd_mod() -> Modifiers {
+    #[cfg(target_os = "macos")]
+    {
+        Modifiers::SUPER
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Modifiers::CONTROL
+    }
+}
+
+fn populate_provider_submenu(sub: &Submenu, p: &ProviderLiveState) {
+    while sub.remove_at(0).is_some() {}
+
+    if p.active {
+        if let Some(diag) = &p.diagnosis {
+            let _ = sub.append(&MenuItem::new(
+                format!("{} {}", diag.badge, diag.headline),
+                false,
+                None,
+            ));
+        }
+
+        let mut meta = Vec::new();
+        if let Some(tt) = p.ttft_med {
+            meta.push(format!("TTFT {tt:.2}s"));
+        }
+        if let Some(ch) = p.cache_hit_pct {
+            meta.push(format!("cache {ch:.0}%"));
+        }
+        if p.latest_ctx_tokens > 0 {
+            let pct = (p.latest_ctx_tokens as f64 / p.latest_ctx_limit.max(1) as f64) * 100.0;
+            meta.push(format!(
+                "ctx {} / {} ({:.0}%)",
+                fmt_tokens(p.latest_ctx_tokens),
+                fmt_tokens(p.latest_ctx_limit),
+                pct
+            ));
+        }
+        if p.active_sessions > 1 {
+            meta.push(format!("{} sessions", p.active_sessions));
+        }
+        if !meta.is_empty() {
+            let _ = sub.append(&MenuItem::new(
+                format!("5m: {}", meta.join(" · ")),
+                false,
+                None,
+            ));
+        }
+
+        if p.burn30_tokens > 0 {
+            let _ = sub.append(&MenuItem::new(
+                format!(
+                    "30m burn: {} tok (~${:.2})",
+                    fmt_tokens(p.burn30_tokens),
+                    p.burn30_usd
+                ),
+                false,
+                None,
+            ));
+        }
+
+        if !p.slowest_tools.is_empty() {
+            let tools_str: Vec<String> = p
+                .slowest_tools
+                .iter()
+                .map(|(n, s)| format!("{n} {s:.1}s"))
+                .collect();
+            let _ = sub.append(&MenuItem::new(
+                format!("Slowest tools (5m): {}", tools_str.join(" · ")),
+                false,
+                None,
+            ));
+        }
+
+        if !p.last_reqs.is_empty() {
+            let _ = sub.append(&PredefinedMenuItem::separator());
+            let _ = sub.append(&MenuItem::new("Recent requests:", false, None));
+            for r in &p.last_reqs {
+                let spd = r
+                    .tps
+                    .map(|v| format!("{v:.0} t/s"))
+                    .unwrap_or_else(|| "–".into());
+                let tt = r
+                    .ttft
+                    .map(|v| format!(" · ttft {v:.1}s"))
+                    .unwrap_or_default();
+                let gap = if r.tool_sec + r.harness_sec >= 0.5 {
+                    format!(" · +{:.1}s tool", r.tool_sec + r.harness_sec)
+                } else {
+                    String::new()
+                };
+                let _ = sub.append(&MenuItem::new(
+                    format!(
+                        "{}  {}  {}  {} tok{}{}",
+                        r.time_str, r.model_short, spd, r.output_tokens, tt, gap
+                    ),
+                    false,
+                    None,
+                ));
+            }
+        }
+    } else {
+        let idle_line = if let Some(b) = p.base_7d {
+            format!("Idle in last 5 min · 7-day baseline: {b:.0} tok/s")
+        } else {
+            "Idle in last 5 min".to_string()
+        };
+        let _ = sub.append(&MenuItem::new(idle_line, false, None));
+    }
+
+    let _ = sub.append(&PredefinedMenuItem::separator());
+    let open_id = MenuId::new(format!("open_report:{}", p.id.slug()));
+    let _ = sub.append(&MenuItem::with_id(
+        open_id,
+        format!("Open {} HTML Report…", p.id.display_name()),
+        true,
+        None,
+    ));
+}
+
 struct ProviderMenuHandles {
     id: ProviderId,
     submenu: Submenu,
-    diag: MenuItem,
-    meta: MenuItem,
-    burn: MenuItem,
-    tools: MenuItem,
-    reqs: [MenuItem; 5],
+    last_digest: String,
 }
 
 struct MenuHandles {
@@ -385,9 +504,10 @@ struct MenuHandles {
 impl MenuHandles {
     fn build(snap: &LiveSnapshot, cfg: &TokPulseConfig) -> (Menu, Self) {
         let menu = Menu::new();
+        let m = cmd_mod();
 
-        let verdict_headline = MenuItem::new("All agents idle (last 5m)", false, None);
-        let verdict_detail = MenuItem::new("     Waiting for activity…", false, None);
+        let verdict_headline = MenuItem::new("⚡ All agents idle (last 5 min)", false, None);
+        let verdict_detail = MenuItem::new("     Monitoring 5 local coding agents", false, None);
         let _ = menu.append(&verdict_headline);
         let _ = menu.append(&verdict_detail);
         let _ = menu.append(&PredefinedMenuItem::separator());
@@ -396,42 +516,12 @@ impl MenuHandles {
         for p in &snap.providers {
             let submenu = Submenu::new(provider_row_label(p), true);
             submenu.set_icon(Some(render_menu_icon(p.id, health_of(p), cfg)));
-
-            let diag = MenuItem::new("Idle", false, None);
-            let meta = MenuItem::new("5m: —", false, None);
-            let burn = MenuItem::new("30m burn: 0 tok", false, None);
-            let tools = MenuItem::new("Slowest tools (5m): none", false, None);
-            let _ = submenu.append(&diag);
-            let _ = submenu.append(&meta);
-            let _ = submenu.append(&burn);
-            let _ = submenu.append(&tools);
-
-            let _ = submenu.append(&PredefinedMenuItem::separator());
-            let _ = submenu.append(&MenuItem::new("Recent requests:", false, None));
-            let reqs = std::array::from_fn(|_| {
-                let item = MenuItem::new("—", false, None);
-                let _ = submenu.append(&item);
-                item
-            });
-
-            let _ = submenu.append(&PredefinedMenuItem::separator());
-            let open_id = MenuId::new(format!("open_report:{}", p.id.slug()));
-            let _ = submenu.append(&MenuItem::with_id(
-                open_id,
-                format!("Open {} HTML Report…", p.id.display_name()),
-                true,
-                None,
-            ));
-
+            populate_provider_submenu(&submenu, p);
             let _ = menu.append(&submenu);
             providers.push(ProviderMenuHandles {
                 id: p.id,
                 submenu,
-                diag,
-                meta,
-                burn,
-                tools,
-                reqs,
+                last_digest: String::new(),
             });
         }
 
@@ -444,13 +534,13 @@ impl MenuHandles {
             MenuId::new(ID_OPEN_COMPARE),
             "Open All-Providers Comparison…",
             true,
-            None,
+            Some(Accelerator::new(Some(m), Code::KeyC)),
         ));
         let refresh_item = MenuItem::with_id(
             MenuId::new(ID_REFRESH_ALL),
             "Refresh Reports && 7d Baselines",
             true,
-            None,
+            Some(Accelerator::new(Some(m), Code::KeyR)),
         );
         let _ = menu.append(&refresh_item);
 
@@ -459,16 +549,16 @@ impl MenuHandles {
             MenuId::new(ID_OPEN_SETTINGS),
             "Settings…",
             true,
-            None,
+            Some(Accelerator::new(Some(m), Code::Comma)),
         ));
         let _ = menu.append(&MenuItem::with_id(
             MenuId::new(ID_QUIT),
             "Quit TokPulse",
             true,
-            None,
+            Some(Accelerator::new(Some(m), Code::KeyQ)),
         ));
 
-        let handles = Self {
+        let mut handles = Self {
             verdict_headline,
             verdict_detail,
             providers,
@@ -480,7 +570,7 @@ impl MenuHandles {
     }
 
     /// Mutates every menu item & icon in place so an open menu NEVER gets dismissed on refresh.
-    fn update(&self, snap: &LiveSnapshot, cfg: &TokPulseConfig, refreshing: bool) {
+    fn update(&mut self, snap: &LiveSnapshot, cfg: &TokPulseConfig, refreshing: bool) {
         let active = snap.active_providers();
         if let Some(st) = active
             .iter()
@@ -503,12 +593,13 @@ impl MenuHandles {
                 self.verdict_detail.set_text("     Collecting metrics…");
             }
         } else {
-            self.verdict_headline.set_text("All agents idle (last 5m)");
+            self.verdict_headline
+                .set_text("⚡ All agents idle (last 5 min)");
             self.verdict_detail
-                .set_text("     No requests in the last 5 minutes");
+                .set_text("     Monitoring Claude · Gemini · Codex · Kimi · ZCode");
         }
 
-        for h in &self.providers {
+        for h in &mut self.providers {
             let Some(p) = snap.providers.iter().find(|x| x.id == h.id) else {
                 continue;
             };
@@ -516,83 +607,17 @@ impl MenuHandles {
             h.submenu
                 .set_icon(Some(render_menu_icon(p.id, health_of(p), cfg)));
 
-            if let Some(diag) = &p.diagnosis {
-                h.diag.set_text(format!("{} {}", diag.badge, diag.headline));
-            } else if let Some(b) = p.base_7d {
-                h.diag
-                    .set_text(format!("Idle · 7-day baseline: {b:.0} tok/s"));
-            } else {
-                h.diag.set_text("Idle · no recent activity");
-            }
-
-            let mut meta = Vec::new();
-            if let Some(tt) = p.ttft_med {
-                meta.push(format!("TTFT {tt:.2}s"));
-            }
-            if let Some(ch) = p.cache_hit_pct {
-                meta.push(format!("cache {ch:.0}%"));
-            }
-            if p.latest_ctx_tokens > 0 {
-                let pct = (p.latest_ctx_tokens as f64 / p.latest_ctx_limit.max(1) as f64) * 100.0;
-                meta.push(format!(
-                    "ctx {} / {} ({:.0}%)",
-                    fmt_tokens(p.latest_ctx_tokens),
-                    fmt_tokens(p.latest_ctx_limit),
-                    pct
-                ));
-            }
-            if p.active_sessions > 1 {
-                meta.push(format!("{} sessions", p.active_sessions));
-            }
-            h.meta.set_text(if meta.is_empty() {
-                "5m: —".to_string()
-            } else {
-                meta.join(" · ")
-            });
-
-            h.burn.set_text(if p.burn30_tokens > 0 {
-                format!(
-                    "30m burn: {} tok (~${:.2})",
-                    fmt_tokens(p.burn30_tokens),
-                    p.burn30_usd
-                )
-            } else {
-                "30m burn: 0 tok".to_string()
-            });
-
-            h.tools.set_text(if p.slowest_tools.is_empty() {
-                "Slowest tools (5m): none".to_string()
-            } else {
-                let tools_str: Vec<String> = p
-                    .slowest_tools
-                    .iter()
-                    .map(|(n, s)| format!("{n} {s:.1}s"))
-                    .collect();
-                format!("Slowest tools (5m): {}", tools_str.join(" · "))
-            });
-
-            for (idx, item) in h.reqs.iter().enumerate() {
-                if let Some(r) = p.last_reqs.get(idx) {
-                    let spd = r
-                        .tps
-                        .map(|v| format!("{v:.0} t/s"))
-                        .unwrap_or_else(|| "–".into());
-                    let tt = r
-                        .ttft
-                        .map(|v| format!(" · ttft {v:.1}s"))
-                        .unwrap_or_default();
-                    let gap = if r.tool_sec + r.harness_sec >= 0.5 {
-                        format!(" · +{:.1}s tool", r.tool_sec + r.harness_sec)
-                    } else {
-                        String::new()
-                    };
-                    item.set_text(format!(
-                        "{}  {}  {}  {} tok{}{}",
-                        r.time_str, r.model_short, spd, r.output_tokens, tt, gap
-                    ));
-                } else {
-                    item.set_text("—");
-                }
+            let digest = format!(
+                "{}|{:.1}|{:.1}|{}|{}",
+                p.active,
+                p.latest_end,
+                p.base_7d.unwrap_or(0.0),
+                p.burn30_tokens,
+                p.last_reqs.len()
+            );
+            if digest != h.last_digest {
+                populate_provider_submenu(&h.submenu, p);
+                h.last_digest = digest;
             }
         }
 
@@ -617,7 +642,7 @@ impl MenuHandles {
 
 fn apply_tray_state(
     tray_icon: &TrayIcon,
-    handles: &MenuHandles,
+    handles: &mut MenuHandles,
     snap: &LiveSnapshot,
     cfg: &TokPulseConfig,
     refreshing: bool,
@@ -668,7 +693,7 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
         collect_live_snapshot(&b)
     };
 
-    let (initial_menu, menu_handles) = MenuHandles::build(&initial_snap, &initial_cfg);
+    let (initial_menu, mut menu_handles) = MenuHandles::build(&initial_snap, &initial_cfg);
     let icon = render_tray_icon(&initial_snap, &initial_cfg);
 
     #[allow(unused_mut)]
@@ -732,7 +757,7 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
             Event::UserEvent(UserEvent::Snapshot(snap)) => {
                 apply_tray_state(
                     &tray_icon,
-                    &menu_handles,
+                    &mut menu_handles,
                     &snap,
                     &cfg,
                     refreshing.load(Ordering::Relaxed),
@@ -743,7 +768,7 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
                 cfg = next_cfg;
                 apply_tray_state(
                     &tray_icon,
-                    &menu_handles,
+                    &mut menu_handles,
                     &latest_snap,
                     &cfg,
                     refreshing.load(Ordering::Relaxed),
@@ -783,7 +808,7 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
                         let _ = open::that(&p);
                     });
                 } else if id == ID_REFRESH_ALL && !refreshing.swap(true, Ordering::Relaxed) {
-                    apply_tray_state(&tray_icon, &menu_handles, &latest_snap, &cfg, true);
+                    apply_tray_state(&tray_icon, &mut menu_handles, &latest_snap, &cfg, true);
                     let b_arc = Arc::clone(&baselines);
                     let r_arc = Arc::clone(&refreshing);
                     let p_clone = proxy.clone();
