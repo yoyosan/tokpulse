@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-const CHART_JS: &str = include_str!("../assets/chart.umd.min.js");
+const ECHARTS_JS: &str = include_str!("../assets/echarts.bundle.min.js");
 const REPORT_TMPL: &str = include_str!("../assets/report-template.html");
 const COMPARE_TMPL: &str = include_str!("../assets/compare-template.html");
 
@@ -328,7 +328,7 @@ pub fn write_provider_html(payload: &Value, nav: &[Value], out: &Path) -> std::i
     }
     let html = REPORT_TMPL
         .replace("/*__DATA__*/null", &safe_json(&enriched))
-        .replace("/*__CHARTJS__*/", CHART_JS);
+        .replace("/*__ECHARTS__*/", ECHARTS_JS);
     std::fs::write(out, html)
 }
 
@@ -339,7 +339,7 @@ pub fn write_compare_html(providers: &[Value], out: &Path) -> std::io::Result<()
     });
     let html = COMPARE_TMPL
         .replace("/*__DATA__*/null", &safe_json(&data))
-        .replace("/*__CHARTJS__*/", CHART_JS);
+        .replace("/*__ECHARTS__*/", ECHARTS_JS);
     std::fs::write(out, html)
 }
 

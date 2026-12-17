@@ -3,20 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:;">
 <title>Throughput History</title>
-<script>/*__CHARTJS__*/</script>
+<script>/*__ECHARTS__*/</script>
 <style>
 :root {
   --bg: #f7f6f3; --card: #ffffff; --ink: #1f1e1c; --muted: #6b6862; --line: #e4e1da;
   --s1: #c96442; --s2: #3d6fb4; --s3: #10a37f; --s4: #9a6bb8; --s5: #b8973d; --s6: #5f8f99;
-  --band: rgba(128,128,128,.14);
+  --band: rgba(128,128,128,.16);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #1b1a18; --card: #24231f; --ink: #ece9e2; --muted: #a39f96; --line: #37352f;
     --s1: #e08561; --s2: #6d9be0; --s3: #34d3b1; --s4: #b893d4; --s5: #d8b75e; --s6: #84b6c0;
-    --band: rgba(200,200,200,.14);
+    --band: rgba(200,200,200,.16);
   }
 }
 * { box-sizing: border-box; }
@@ -42,16 +42,15 @@ h2 { font-size: 15px; margin: 0 0 4px; }
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .card { padding: 16px; margin-bottom: 14px; min-width: 0; }
 .wide { grid-column: 1 / -1; }
-.chart { position: relative; height: 280px; }
+.chart { position: relative; height: 300px; width: 100%; }
+.chart.tall { height: 330px; }
+.chart.heat-chart { height: 325px; }
 @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
 th, td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 th:first-child, td:first-child { text-align: left; white-space: normal; }
 th { color: var(--muted); font-weight: 500; }
 .scroll { overflow-x: auto; }
-.heat { display: grid; grid-template-columns: 34px repeat(24, 1fr); gap: 2px; font-size: 10.5px; }
-.heat div { text-align: center; padding: 6px 0; border-radius: 3px; color: var(--ink); }
-.heat .lbl { color: var(--muted); background: none; }
 .rnav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 18px; padding: 8px 10px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
 .rnav a { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 7px; font-size: 12.5px; font-weight: 500; text-decoration: none; color: var(--muted); transition: background 120ms ease, color 120ms ease; }
 .rnav a:hover { background: var(--line); color: var(--ink); }
@@ -69,48 +68,48 @@ th { color: var(--muted); font-weight: 500; }
   <div class="grid" id="grid">
     <section class="card wide">
       <h2>Daily output tok/s</h2>
-      <p class="note">Median per day by model (10th–90th percentile shaded). Dashed line = <b>effective</b> speed (incl. tool/hook gaps ≤60s). Dotted line = pure decode speed (excl. TTFT) when available.</p>
-      <div class="chart"><canvas id="daily"></canvas></div>
+      <p class="note">Median per day by model (10th–90th percentile shaded). Dashed line = <b>effective</b> speed (incl. tool/hook gaps ≤60s). Dotted line = pure decode speed (excl. TTFT) when available. Scroll or drag slider to zoom.</p>
+      <div class="chart tall" id="daily"></div>
     </section>
     <section class="card wide" id="prompt-card">
       <h2>Prompt processing speed &amp; TTFT</h2>
       <p class="note" id="prompt-note">Daily median prompt-reading speed (prompt tokens ÷ TTFT) and time to first token / first streamed block.</p>
-      <div class="chart"><canvas id="promptChart"></canvas></div>
+      <div class="chart tall" id="promptChart"></div>
     </section>
     <section class="card wide">
       <h2>Every long reply (≥ 500 output tokens)</h2>
-      <p class="note">Each dot is one response. Long replies are decode-dominated, showing true generation speed without TTFT distortion.</p>
-      <div class="chart"><canvas id="scatter"></canvas></div>
+      <p class="note">Each dot is one response. Long replies are decode-dominated, showing true generation speed without TTFT distortion. Scroll or drag to zoom.</p>
+      <div class="chart tall" id="scatter"></div>
     </section>
     <section class="card">
       <h2>Where the time goes</h2>
       <p class="note">Minutes per day generating vs running tools/hooks between requests (gaps &gt; 60s excluded as user think time).</p>
-      <div class="chart"><canvas id="volume"></canvas></div>
+      <div class="chart" id="volume"></div>
     </section>
     <section class="card">
       <h2>Context and caching</h2>
       <p class="note">Median context size per request, KV-cache hit rate, and hidden reasoning/thinking share.</p>
-      <div class="chart"><canvas id="cache"></canvas></div>
+      <div class="chart" id="cache"></div>
     </section>
     <section class="card">
       <h2>tok/s by context size</h2>
       <p class="note">Median output tok/s (25th–75th band) across prompt context sizes.</p>
-      <div class="chart"><canvas id="ctx"></canvas></div>
+      <div class="chart" id="ctx"></div>
     </section>
     <section class="card">
       <h2>tok/s by reply length</h2>
       <p class="note">Short replies look slower end-to-end because prompt processing (TTFT) dominates total duration.</p>
-      <div class="chart"><canvas id="olen"></canvas></div>
+      <div class="chart" id="olen"></div>
     </section>
-    <section class="card">
+    <section class="card wide">
       <h2>Cost per day (API-equivalent)</h2>
       <p class="note">Estimated at list prices (<span id="price-date"></span>), stacked by model; dark line is cumulative.</p>
-      <div class="chart"><canvas id="cost"></canvas></div>
+      <div class="chart tall" id="cost"></div>
     </section>
     <section class="card wide">
       <h2>When is it fast? Median tok/s by weekday and hour</h2>
-      <p class="note">Local time. Empty cells had no requests.</p>
-      <div class="scroll"><div class="heat" id="heat" style="min-width:720px"></div></div>
+      <p class="note">Local time. Empty cells had fewer than 3 requests. Hover any cell for exact median &amp; sample size.</p>
+      <div class="chart heat-chart" id="heat"></div>
     </section>
     <section class="card wide"><h2>By model</h2><div class="scroll"><table id="t_model"></table></div></section>
   </div>
@@ -130,7 +129,6 @@ document.getElementById('rnav').innerHTML =
   + NAV.map(n => `<a href="${escNav(n.slug)}.html" class="${n.slug === M.provider ? 'active' : ''}"><span class="ndot" style="background:${escNav(n.accent||'#888')}"></span>${escNav(n.name)}</a>`).join('');
 
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-const series = ['--s1','--s2','--s3','--s4','--s5','--s6'].map(css);
 const fmt = (n, d=0) => n == null ? '–' : Number(n).toLocaleString(undefined, {maximumFractionDigits: d, minimumFractionDigits: d});
 const big = n => n == null ? '–' : n >= 1e12 ? fmt(n/1e12, 2)+'T' : n >= 1e9 ? fmt(n/1e9, 2)+'B' : n >= 1e6 ? fmt(n/1e6, 1)+'M' : n >= 1e3 ? fmt(n/1e3, 1)+'k' : fmt(n);
 const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -138,13 +136,52 @@ const stripPfx = M.strip_prefix ? new RegExp('^' + M.strip_prefix) : null;
 const short = m => stripPfx ? m.replace(stripPfx, '') : m;
 const T = D.totals;
 
-Chart.defaults.color = css('--muted');
-Chart.defaults.borderColor = css('--line');
-Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
-Chart.defaults.maintainAspectRatio = false;
-Chart.defaults.plugins.legend.labels.boxWidth = 10;
+const theme = () => ({
+  ink: css('--ink'),
+  muted: css('--muted'),
+  line: css('--line'),
+  card: css('--card'),
+  bg: css('--bg'),
+  band: css('--band'),
+  series: ['--s1','--s2','--s3','--s4','--s5','--s6'].map(css),
+  dark: matchMedia('(prefers-color-scheme: dark)').matches,
+  font: getComputedStyle(document.body).fontFamily,
+});
 
-document.getElementById('sub').textContent = `${T.first} → ${T.last} · generated ${D.generated}`;
+const charts = [];
+function mountChart(id, buildOpt) {
+  const el = document.getElementById(id);
+  const inst = echarts.init(el, null, { renderer: 'canvas' });
+  const render = () => {
+    const t = theme();
+    inst.setOption({
+      animationDuration: 350,
+      textStyle: { fontFamily: t.font, color: t.muted },
+      tooltip: {
+        backgroundColor: t.card,
+        borderColor: t.line,
+        borderWidth: 1,
+        textStyle: { color: t.ink, fontSize: 12 },
+        extraCssText: 'box-shadow: 0 8px 24px rgba(0,0,0,.16); border-radius: 8px;',
+      },
+      toolbox: {
+        right: 4, top: 0,
+        iconStyle: { borderColor: t.muted },
+        emphasis: { iconStyle: { borderColor: t.ink } },
+        feature: { saveAsImage: { title: 'Save PNG', pixelRatio: 2, backgroundColor: t.card } },
+      },
+      ...buildOpt(t),
+    }, true);
+  };
+  render();
+  const ro = new ResizeObserver(() => inst.resize());
+  ro.observe(el);
+  charts.push({ inst, render });
+  return inst;
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => charts.forEach(c => c.render()));
+
+document.getElementById('sub').textContent = `${T.first} → ${T.last} · generated ${D.generated} · powered by Apache ECharts 6`;
 document.getElementById('price-date').textContent = 'list prices ' + (T.price_date || 'estimated');
 
 const hasTTFT = T.ttft_med != null;
@@ -177,139 +214,396 @@ document.getElementById('kpis').innerHTML = kpis.map(([v, l, tip]) =>
 
 const days = D.daily.map(d => d.day);
 const topModels = D.models.slice(0, 6);
+const zoomBar = t => [
+  { type: 'inside', xAxisIndex: 0 },
+  { type: 'slider', xAxisIndex: 0, height: 18, bottom: 6, borderColor: t.line, fillerColor: 'rgba(128,128,128,.16)', textStyle: { color: t.muted, fontSize: 10 } },
+];
 
-new Chart(daily, {
-  type: 'line',
-  data: { labels: days, datasets: [
-    { label: 'p90 (all)', data: D.daily.map(d => d.p90), borderWidth: 0, pointRadius: 0, fill: '+1', backgroundColor: css('--band') },
-    { label: 'p10 (all)', data: D.daily.map(d => d.p10), borderWidth: 0, pointRadius: 0, fill: false },
-    ...topModels.map((m, i) => ({ label: short(m), data: D.daily.map(d => d.by_model[m] ?? null),
-      borderColor: series[i], backgroundColor: series[i], pointRadius: 2, borderWidth: 2, spanGaps: true, tension: .25 })),
-    ...(D.daily.some(d => d.decode_med != null) ? [{
-      label: 'pure decode', data: D.daily.map(d => d.decode_med), borderColor: series[3], backgroundColor: series[3],
-      borderDash: [2, 3], pointRadius: 0, borderWidth: 2, spanGaps: true, tension: .25
-    }] : []),
-    { label: 'effective', data: D.daily.map(d => d.eff), borderColor: css('--ink'), backgroundColor: css('--ink'),
-      borderDash: [5, 4], pointRadius: 0, borderWidth: 2, spanGaps: true, tension: .25 },
-  ]},
-  options: { interaction: { mode: 'index', intersect: false },
-    plugins: { legend: { labels: { filter: it => !it.text.startsWith('p') } } },
-    scales: { y: { title: { display: true, text: 'tok/s' }, beginAtZero: true } } },
+// 1. Daily output tok/s
+mountChart('daily', t => {
+  const hasDecode = D.daily.some(d => d.decode_med != null);
+  return {
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'cross', label: { backgroundColor: t.ink, color: t.bg } },
+      formatter: items => {
+        if (!items || !items.length) return '';
+        const idx = items[0].dataIndex;
+        const d = D.daily[idx];
+        const lines = [`<b>${esc(d.day)}</b>`];
+        if (d.p10 != null && d.p90 != null) {
+          lines.push(`<span style="color:${t.muted}">p10–p90 band: ${fmt(d.p10,1)} – ${fmt(d.p90,1)} tok/s</span>`);
+        }
+        items.filter(it => !it.seriesName.startsWith('__band')).forEach(it => {
+          if (it.value != null) lines.push(`${it.marker}${esc(it.seriesName)}: <b>${fmt(it.value, 1)}</b> tok/s`);
+        });
+        return lines.join('<br>');
+      },
+    },
+    legend: {
+      top: 0, left: 0, right: 36, itemWidth: 12, itemHeight: 8, textStyle: { color: t.muted, fontSize: 11.5 },
+      data: [...topModels.map(short), ...(hasDecode ? ['pure decode'] : []), 'effective'],
+    },
+    grid: { left: 48, right: 16, top: 58, bottom: 54 },
+    dataZoom: zoomBar(t),
+    xAxis: {
+      type: 'category', data: days,
+      axisLine: { lineStyle: { color: t.line } }, axisTick: { show: false },
+      axisLabel: { color: t.muted, fontSize: 11 },
+    },
+    yAxis: {
+      type: 'value', name: 'tok/s', nameTextStyle: { color: t.muted, fontSize: 11 },
+      splitLine: { lineStyle: { color: t.line } }, axisLabel: { color: t.muted, fontSize: 11 },
+    },
+    series: [
+      {
+        name: '__band_lo', type: 'line', stack: 'pband', silent: true, symbol: 'none',
+        lineStyle: { opacity: 0 }, areaStyle: { opacity: 0 },
+        data: D.daily.map(d => d.p10 ?? 0),
+      },
+      {
+        name: '__band_hi', type: 'line', stack: 'pband', silent: true, symbol: 'none',
+        lineStyle: { opacity: 0 }, areaStyle: { color: t.band },
+        data: D.daily.map(d => (d.p90 != null && d.p10 != null) ? Math.max(0, d.p90 - d.p10) : 0),
+      },
+      ...topModels.map((m, i) => ({
+        name: short(m), type: 'line', smooth: 0.25, connectNulls: true,
+        symbol: 'circle', symbolSize: 5, showSymbol: days.length <= 35,
+        lineStyle: { color: t.series[i], width: 2.2 }, itemStyle: { color: t.series[i] },
+        emphasis: { focus: 'series' },
+        data: D.daily.map(d => d.by_model[m] ?? null),
+      })),
+      ...(hasDecode ? [{
+        name: 'pure decode', type: 'line', smooth: 0.25, connectNulls: true, symbol: 'none',
+        lineStyle: { color: t.series[3], width: 2, type: 'dotted' }, itemStyle: { color: t.series[3] },
+        data: D.daily.map(d => d.decode_med),
+      }] : []),
+      {
+        name: 'effective', type: 'line', smooth: 0.25, connectNulls: true, symbol: 'none',
+        lineStyle: { color: t.ink, width: 2, type: 'dashed' }, itemStyle: { color: t.ink },
+        data: D.daily.map(d => d.eff),
+      },
+    ],
+  };
 });
 
-// Prompt Processing chart
+// 2. Prompt Processing chart
 if (hasTTFT) {
-  new Chart(promptChart, {
-    data: { labels: days, datasets: [
-      { type: 'bar', label: 'prompt read tok/s (med)', data: D.daily.map(d => d.prompt_tps), backgroundColor: series[1] + 'aa', yAxisID: 'y' },
-      { type: 'line', label: 'TTFT median (s)', data: D.daily.map(d => d.ttft), borderColor: series[0], backgroundColor: series[0], pointRadius: 2, borderWidth: 2, spanGaps: true, yAxisID: 'y1' },
-      { type: 'line', label: 'TTFT p90 (s)', data: D.daily.map(d => d.ttft_p90), borderColor: series[0] + '88', borderDash: [4, 3], pointRadius: 0, borderWidth: 1.5, spanGaps: true, yAxisID: 'y1' },
-    ]},
-    options: { interaction: { mode: 'index', intersect: false }, scales: {
-      y: { beginAtZero: true, title: { display: true, text: 'prompt tok/s' }, ticks: { callback: big } },
-      y1: { position: 'right', beginAtZero: true, grid: { display: false }, title: { display: true, text: 'TTFT (s)' } }
-    }},
-  });
+  mountChart('promptChart', t => ({
+    tooltip: { trigger: 'axis', axisPointer: { type: 'cross', label: { backgroundColor: t.ink, color: t.bg } } },
+    legend: { top: 0, left: 0, right: 36, itemWidth: 12, itemHeight: 8, textStyle: { color: t.muted, fontSize: 11.5 } },
+    grid: { left: 56, right: 52, top: 58, bottom: 54 },
+    dataZoom: zoomBar(t),
+    xAxis: {
+      type: 'category', data: days,
+      axisLine: { lineStyle: { color: t.line } }, axisTick: { show: false },
+      axisLabel: { color: t.muted, fontSize: 11 },
+    },
+    yAxis: [
+      {
+        type: 'value', name: 'prompt tok/s', nameTextStyle: { color: t.muted, fontSize: 11 },
+        splitLine: { lineStyle: { color: t.line } },
+        axisLabel: { color: t.muted, fontSize: 11, formatter: v => big(v) },
+      },
+      {
+        type: 'value', name: 'TTFT (s)', nameTextStyle: { color: t.muted, fontSize: 11 },
+        splitLine: { show: false },
+        axisLabel: { color: t.muted, fontSize: 11, formatter: v => fmt(v, 1) + 's' },
+      },
+    ],
+    series: [
+      {
+        name: 'prompt read tok/s (med)', type: 'bar', yAxisIndex: 0,
+        itemStyle: { color: t.series[1] + 'bb', borderRadius: [4, 4, 0, 0] },
+        data: D.daily.map(d => d.prompt_tps),
+      },
+      {
+        name: 'TTFT median (s)', type: 'line', yAxisIndex: 1, smooth: 0.25, connectNulls: true,
+        symbol: 'circle', symbolSize: 5, showSymbol: days.length <= 35,
+        lineStyle: { color: t.series[0], width: 2.2 }, itemStyle: { color: t.series[0] },
+        data: D.daily.map(d => d.ttft),
+      },
+      {
+        name: 'TTFT p90 (s)', type: 'line', yAxisIndex: 1, smooth: 0.25, connectNulls: true, symbol: 'none',
+        lineStyle: { color: t.series[0] + '99', width: 1.6, type: 'dashed' }, itemStyle: { color: t.series[0] },
+        data: D.daily.map(d => d.ttft_p90),
+      },
+    ],
+  }));
 } else {
   document.getElementById('prompt-note').textContent = 'Lower bound on prompt reading speed (prompt tokens ÷ full request duration, since this provider does not log a separate TTFT timestamp).';
-  new Chart(promptChart, {
-    data: { labels: days, datasets: [
-      { type: 'bar', label: 'prompt rate ≥ tok/s (med)', data: D.daily.map(d => d.prompt_rate), backgroundColor: series[1] + 'aa' },
-    ]},
-    options: { interaction: { mode: 'index', intersect: false }, scales: {
-      y: { beginAtZero: true, title: { display: true, text: 'prompt tok/s (lower bound)' }, ticks: { callback: big } }
-    }},
-  });
+  mountChart('promptChart', t => ({
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+    legend: { top: 0, left: 0, right: 36, itemWidth: 12, itemHeight: 8, textStyle: { color: t.muted, fontSize: 11.5 } },
+    grid: { left: 56, right: 16, top: 58, bottom: 54 },
+    dataZoom: zoomBar(t),
+    xAxis: {
+      type: 'category', data: days,
+      axisLine: { lineStyle: { color: t.line } }, axisTick: { show: false },
+      axisLabel: { color: t.muted, fontSize: 11 },
+    },
+    yAxis: {
+      type: 'value', name: 'prompt tok/s (≥)', nameTextStyle: { color: t.muted, fontSize: 11 },
+      splitLine: { lineStyle: { color: t.line } },
+      axisLabel: { color: t.muted, fontSize: 11, formatter: v => big(v) },
+    },
+    series: [
+      {
+        name: 'prompt rate ≥ tok/s (med)', type: 'bar',
+        itemStyle: { color: t.series[1] + 'bb', borderRadius: [4, 4, 0, 0] },
+        data: D.daily.map(d => d.prompt_rate),
+      },
+    ],
+  }));
 }
 
-new Chart(scatter, {
-  type: 'scatter',
-  data: { datasets: topModels.map((m, i) => ({ label: short(m),
-    data: D.scatter.filter(r => r.m === m).map(r => ({ x: r.t * 1000, y: r.tps, o: r.o, ctx: r.ctx })),
-    backgroundColor: series[i] + '99', pointRadius: 2 })) },
-  options: { scales: {
-      x: { type: 'linear', ticks: { callback: v => new Date(v).toLocaleDateString(undefined, {month: 'short', day: 'numeric'}) } },
-      y: { title: { display: true, text: 'tok/s' }, beginAtZero: true } },
-    plugins: { tooltip: { callbacks: { label: c => `${c.dataset.label}: ${fmt(c.raw.y, 1)} tok/s · ${fmt(c.raw.o)} tok · ctx ${big(c.raw.ctx)} · ${new Date(c.raw.x).toLocaleString()}` } } } },
-});
+// 3. Long-reply scatter
+mountChart('scatter', t => ({
+  tooltip: {
+    trigger: 'item',
+    formatter: p => {
+      const [ts, tps, outTok, ctxTok] = p.value;
+      return `${p.marker}<b>${esc(p.seriesName)}</b><br>`
+        + `<b>${fmt(tps, 1)}</b> tok/s · ${fmt(outTok)} out tok · ctx ${big(ctxTok)}<br>`
+        + `<span style="color:${t.muted}">${new Date(ts).toLocaleString()}</span>`;
+    },
+  },
+  legend: { top: 0, left: 0, right: 36, itemWidth: 10, itemHeight: 10, textStyle: { color: t.muted, fontSize: 11.5 } },
+  grid: { left: 48, right: 18, top: 58, bottom: 54 },
+  dataZoom: zoomBar(t),
+  xAxis: {
+    type: 'time',
+    axisLine: { lineStyle: { color: t.line } },
+    axisTick: { show: false },
+    axisLabel: { color: t.muted, fontSize: 11 },
+    splitLine: { lineStyle: { color: t.line, type: 'dashed' } },
+  },
+  yAxis: {
+    type: 'value', name: 'tok/s', nameTextStyle: { color: t.muted, fontSize: 11 },
+    splitLine: { lineStyle: { color: t.line } }, axisLabel: { color: t.muted, fontSize: 11 },
+  },
+  series: topModels.map((m, i) => ({
+    name: short(m), type: 'scatter', symbolSize: 6, large: true,
+    itemStyle: { color: t.series[i] + 'aa' },
+    emphasis: { focus: 'series', scale: 1.5 },
+    data: D.scatter.filter(r => r.m === m).map(r => [r.t * 1000, r.tps, r.o, r.ctx]),
+  })),
+}));
 
-new Chart(volume, {
-  data: { labels: days, datasets: [
-    { type: 'bar', label: 'model min', data: D.daily.map(d => d.model_min), backgroundColor: series[0], stack: 't' },
-    { type: 'bar', label: 'tools/hooks min', data: D.daily.map(d => d.tool_min), backgroundColor: series[1], stack: 't' },
-    { type: 'line', label: 'readable text %', data: D.daily.map(d => d.text * 100), borderColor: series[2], backgroundColor: series[2], pointRadius: 2, yAxisID: 'y1' },
-  ]},
-  options: { interaction: { mode: 'index', intersect: false }, scales: {
-    x: { stacked: true },
-    y: { stacked: true, beginAtZero: true, title: { display: true, text: 'min' } },
-    y1: { position: 'right', grid: { display: false }, beginAtZero: true, ticks: { callback: v => v + '%' } } } },
-});
+// 4. Where the time goes
+mountChart('volume', t => ({
+  tooltip: { trigger: 'axis', axisPointer: { type: 'cross', label: { backgroundColor: t.ink, color: t.bg } } },
+  legend: { top: 0, left: 0, right: 36, itemWidth: 10, itemHeight: 10, textStyle: { color: t.muted, fontSize: 11.5 } },
+  grid: { left: 48, right: 44, top: 56, bottom: 28 },
+  xAxis: {
+    type: 'category', data: days,
+    axisLine: { lineStyle: { color: t.line } }, axisTick: { show: false },
+    axisLabel: { color: t.muted, fontSize: 11 },
+  },
+  yAxis: [
+    {
+      type: 'value', name: 'min', nameTextStyle: { color: t.muted, fontSize: 11 },
+      splitLine: { lineStyle: { color: t.line } }, axisLabel: { color: t.muted, fontSize: 11 },
+    },
+    {
+      type: 'value', min: 0, max: 100, splitLine: { show: false },
+      axisLabel: { color: t.muted, fontSize: 11, formatter: '{value}%' },
+    },
+  ],
+  series: [
+    { name: 'model min', type: 'bar', stack: 't', itemStyle: { color: t.series[0] }, data: D.daily.map(d => d.model_min) },
+    { name: 'tools/hooks min', type: 'bar', stack: 't', itemStyle: { color: t.series[1], borderRadius: [3, 3, 0, 0] }, data: D.daily.map(d => d.tool_min) },
+    {
+      name: 'readable text %', type: 'line', yAxisIndex: 1, smooth: 0.25,
+      symbol: 'circle', symbolSize: 4, showSymbol: days.length <= 35,
+      lineStyle: { color: t.series[2], width: 2 }, itemStyle: { color: t.series[2] },
+      data: D.daily.map(d => Number((d.text * 100).toFixed(1))),
+    },
+  ],
+}));
 
-new Chart(cache, {
-  data: { labels: days, datasets: [
-    { type: 'bar', label: 'median context', data: D.daily.map(d => d.ctx_med), backgroundColor: series[5] + 'aa', yAxisID: 'y' },
-    { type: 'line', label: 'cache hit %', data: D.daily.map(d => d.cache_hit * 100), borderColor: series[2], backgroundColor: series[2], pointRadius: 2, yAxisID: 'y1' },
-    { type: 'line', label: 'reasoning %', data: D.daily.map(d => d.think * 100), borderColor: series[3], backgroundColor: series[3], pointRadius: 2, yAxisID: 'y1' },
-  ]},
-  options: { interaction: { mode: 'index', intersect: false }, scales: {
-    y: { ticks: { callback: big }, beginAtZero: true },
-    y1: { position: 'right', min: 0, max: 100, grid: { display: false }, ticks: { callback: v => v + '%' } } } },
-});
+// 5. Context and caching
+mountChart('cache', t => ({
+  tooltip: { trigger: 'axis', axisPointer: { type: 'cross', label: { backgroundColor: t.ink, color: t.bg } } },
+  legend: { top: 0, left: 0, right: 36, itemWidth: 10, itemHeight: 10, textStyle: { color: t.muted, fontSize: 11.5 } },
+  grid: { left: 52, right: 44, top: 56, bottom: 28 },
+  xAxis: {
+    type: 'category', data: days,
+    axisLine: { lineStyle: { color: t.line } }, axisTick: { show: false },
+    axisLabel: { color: t.muted, fontSize: 11 },
+  },
+  yAxis: [
+    {
+      type: 'value', splitLine: { lineStyle: { color: t.line } },
+      axisLabel: { color: t.muted, fontSize: 11, formatter: v => big(v) },
+    },
+    {
+      type: 'value', min: 0, max: 100, splitLine: { show: false },
+      axisLabel: { color: t.muted, fontSize: 11, formatter: '{value}%' },
+    },
+  ],
+  series: [
+    { name: 'median context', type: 'bar', itemStyle: { color: t.series[5] + 'bb', borderRadius: [4, 4, 0, 0] }, data: D.daily.map(d => d.ctx_med) },
+    {
+      name: 'cache hit %', type: 'line', yAxisIndex: 1, smooth: 0.25,
+      symbol: 'circle', symbolSize: 4, showSymbol: days.length <= 35,
+      lineStyle: { color: t.series[2], width: 2 }, itemStyle: { color: t.series[2] },
+      data: D.daily.map(d => Number((d.cache_hit * 100).toFixed(1))),
+    },
+    {
+      name: 'reasoning %', type: 'line', yAxisIndex: 1, smooth: 0.25,
+      symbol: 'circle', symbolSize: 4, showSymbol: days.length <= 35,
+      lineStyle: { color: t.series[3], width: 2 }, itemStyle: { color: t.series[3] },
+      data: D.daily.map(d => Number((d.think * 100).toFixed(1))),
+    },
+  ],
+}));
 
-function bucketChart(el, rows, label) {
-  new Chart(el, {
-    data: { labels: rows.map(label), datasets: [
-      { type: 'bar', label: 'median tok/s', data: rows.map(r => r.med), backgroundColor: series[0] },
+// 6 & 7. Bucket charts (context size & reply length)
+function mountBucket(id, rows, labelFn) {
+  mountChart(id, t => ({
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      formatter: items => {
+        if (!items || !items.length) return '';
+        const r = rows[items[0].dataIndex];
+        const lines = [`<b>${esc(labelFn(r))}</b>`];
+        items.forEach(it => {
+          if (it.value != null) lines.push(`${it.marker}${esc(it.seriesName)}: <b>${fmt(it.value, 1)}</b> tok/s`);
+        });
+        lines.push(`<span style="color:${t.muted}">${fmt(r.n)} requests${r.ttft != null ? ` · TTFT ${fmt(r.ttft, 2)}s` : ''}</span>`);
+        return lines.join('<br>');
+      },
+    },
+    legend: { top: 0, left: 0, right: 36, itemWidth: 10, itemHeight: 10, textStyle: { color: t.muted, fontSize: 11.5 } },
+    grid: { left: 48, right: 14, top: 56, bottom: 28 },
+    xAxis: {
+      type: 'category', data: rows.map(labelFn),
+      axisLine: { lineStyle: { color: t.line } }, axisTick: { show: false },
+      axisLabel: { color: t.muted, fontSize: 11 },
+    },
+    yAxis: {
+      type: 'value', name: 'tok/s', nameTextStyle: { color: t.muted, fontSize: 11 },
+      splitLine: { lineStyle: { color: t.line } }, axisLabel: { color: t.muted, fontSize: 11 },
+    },
+    series: [
+      { name: 'median tok/s', type: 'bar', itemStyle: { color: t.series[0], borderRadius: [4, 4, 0, 0] }, data: rows.map(r => r.med) },
       ...(rows[0] && 'p25' in rows[0] ? [
-        { type: 'line', label: 'p75', data: rows.map(r => r.p75), borderColor: series[1], pointRadius: 2, borderDash: [4, 3] },
-        { type: 'line', label: 'p25', data: rows.map(r => r.p25), borderColor: series[1], pointRadius: 2, borderDash: [4, 3] },
+        { name: 'p75', type: 'line', smooth: 0.2, symbol: 'circle', symbolSize: 5, lineStyle: { color: t.series[1], width: 1.8, type: 'dashed' }, itemStyle: { color: t.series[1] }, data: rows.map(r => r.p75) },
+        { name: 'p25', type: 'line', smooth: 0.2, symbol: 'circle', symbolSize: 5, lineStyle: { color: t.series[1], width: 1.8, type: 'dashed' }, itemStyle: { color: t.series[1] }, data: rows.map(r => r.p25) },
       ] : []),
-    ]},
-    options: { plugins: { tooltip: { callbacks: { afterBody: it => {
-      const r = rows[it[0].dataIndex];
-      return `${fmt(r.n)} requests` + (r.ttft != null ? ` · TTFT ${fmt(r.ttft, 2)}s` : '');
-    }}}}, scales: { y: { beginAtZero: true, title: { display: true, text: 'tok/s' } } } },
-  });
+    ],
+  }));
 }
 const rng = r => r.hi >= 1e8 ? `${big(r.lo)}+` : `${big(r.lo)}–${big(r.hi)}`;
-bucketChart(ctx, D.ctx, rng);
-bucketChart(olen, D.olen, rng);
+mountBucket('ctx', D.ctx, rng);
+mountBucket('olen', D.olen, rng);
 
-const cum = []; D.daily.forEach(d => cum.push((cum.length ? cum[cum.length - 1] : 0) + d.cost));
-new Chart(cost, {
-  data: { labels: days, datasets: [
-    ...D.models.slice(0, 6).map((m, i) => ({ type: 'bar', label: short(m), stack: 'c',
-      data: D.daily.map(d => (d.cost_by_model || {})[m] ?? null), backgroundColor: series[i] })),
-    { type: 'line', label: 'cumulative', data: cum, borderColor: css('--ink'), backgroundColor: css('--ink'),
-      pointRadius: 0, borderWidth: 2, yAxisID: 'y1' },
-  ]},
-  options: { interaction: { mode: 'index', intersect: false }, scales: {
-    x: { stacked: true },
-    y: { stacked: true, beginAtZero: true, ticks: { callback: v => '$' + big(v) } },
-    y1: { position: 'right', grid: { display: false }, beginAtZero: true, ticks: { callback: v => '$' + big(v) } } } },
-});
+// 8. Cost per day
+const cum = []; D.daily.forEach(d => cum.push(Number(((cum.length ? cum[cum.length - 1] : 0) + d.cost).toFixed(2))));
+mountChart('cost', t => ({
+  tooltip: {
+    trigger: 'axis',
+    axisPointer: { type: 'cross', label: { backgroundColor: t.ink, color: t.bg } },
+    valueFormatter: v => v == null ? '–' : '$' + fmt(v, 2),
+  },
+  legend: { top: 0, left: 0, right: 36, itemWidth: 10, itemHeight: 10, textStyle: { color: t.muted, fontSize: 11.5 } },
+  grid: { left: 54, right: 54, top: 58, bottom: 54 },
+  dataZoom: zoomBar(t),
+  xAxis: {
+    type: 'category', data: days,
+    axisLine: { lineStyle: { color: t.line } }, axisTick: { show: false },
+    axisLabel: { color: t.muted, fontSize: 11 },
+  },
+  yAxis: [
+    {
+      type: 'value', splitLine: { lineStyle: { color: t.line } },
+      axisLabel: { color: t.muted, fontSize: 11, formatter: v => '$' + big(v) },
+    },
+    {
+      type: 'value', splitLine: { show: false },
+      axisLabel: { color: t.muted, fontSize: 11, formatter: v => '$' + big(v) },
+    },
+  ],
+  series: [
+    ...topModels.map((m, i) => ({
+      name: short(m), type: 'bar', stack: 'c',
+      itemStyle: { color: t.series[i] },
+      data: D.daily.map(d => (d.cost_by_model || {})[m] ?? null),
+    })),
+    {
+      name: 'cumulative', type: 'line', yAxisIndex: 1, smooth: 0.25, symbol: 'none',
+      lineStyle: { color: t.ink, width: 2.2 }, itemStyle: { color: t.ink },
+      data: cum,
+    },
+  ],
+}));
 
-// Heatmap
-const all = D.heat.flat().filter(c => c.med != null && c.n >= 3).map(c => c.med).sort((a, b) => a - b);
-const lo = all[Math.floor(all.length * .05)] ?? 0, hi = all[Math.floor(all.length * .95)] ?? 1;
-const dark = matchMedia('(prefers-color-scheme: dark)').matches;
-const hue = M.heat_hue ?? 16;
-const hcolor = v => {
-  const t = Math.max(0, Math.min(1, (v - lo) / (hi - lo || 1)));
-  const l = dark ? 22 + t * 38 : 94 - t * 50;
-  return `hsl(${hue} ${35 + t * 35}% ${l}%)`;
-};
+// 9. Native Apache ECharts 6 Heatmap (weekday x hour)
 const wd = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
-let hh = '<div class="lbl"></div>' + Array.from({length:24}, (_,h)=>`<div class="lbl">${h}</div>`).join('');
+const hours = Array.from({length: 24}, (_, h) => String(h));
+const heatPoints = [];
+const allHeatVals = [];
 D.heat.forEach((row, d) => {
-  hh += `<div class="lbl">${wd[d]}</div>`;
-  row.forEach(c => {
-    hh += c.med != null && c.n >= 3
-      ? `<div style="background:${hcolor(c.med)}" title="${fmt(c.med,1)} tok/s (${c.n} reqs)">${fmt(c.med)}</div>`
-      : `<div class="lbl">·</div>`;
+  row.forEach((c, h) => {
+    if (c.med != null && c.n >= 3) {
+      heatPoints.push([h, 6 - d, Number(c.med.toFixed(1)), c.n]);
+      allHeatVals.push(c.med);
+    }
   });
 });
-document.getElementById('heat').innerHTML = hh;
+allHeatVals.sort((a, b) => a - b);
+const hLo = allHeatVals[Math.floor(allHeatVals.length * 0.05)] ?? 0;
+const hHi = allHeatVals[Math.floor(allHeatVals.length * 0.95)] ?? 100;
+const hue = M.heat_hue ?? 16;
+
+mountChart('heat', t => ({
+  tooltip: {
+    position: 'top',
+    formatter: p => {
+      const [h, yIdx, med, n] = p.value;
+      return `<b>${wd[6 - yIdx]} ${String(h).padStart(2, '0')}:00</b><br>`
+        + `Median: <b>${fmt(med, 1)}</b> tok/s<br>`
+        + `<span style="color:${t.muted}">${fmt(n)} requests</span>`;
+    },
+  },
+  grid: { left: 44, right: 20, top: 34, bottom: 72 },
+  xAxis: {
+    type: 'category', data: hours,
+    splitArea: { show: true, areaStyle: { color: [t.bg + '88', t.card] } },
+    axisLine: { show: false }, axisTick: { show: false },
+    axisLabel: { color: t.muted, fontSize: 11 },
+  },
+  yAxis: {
+    type: 'category', data: [...wd].reverse(),
+    axisLine: { show: false }, axisTick: { show: false },
+    axisLabel: { color: t.muted, fontSize: 11 },
+  },
+  visualMap: {
+    min: hLo, max: Math.max(hHi, hLo + 1),
+    calculable: true, orient: 'horizontal', left: 'center', bottom: 4,
+    itemHeight: 160, itemWidth: 10,
+    textStyle: { color: t.muted, fontSize: 11 },
+    inRange: {
+      color: t.dark
+        ? [`hsl(${hue}, 30%, 22%)`, `hsl(${hue}, 55%, 40%)`, `hsl(${hue}, 72%, 58%)`]
+        : [`hsl(${hue}, 35%, 93%)`, `hsl(${hue}, 55%, 70%)`, `hsl(${hue}, 70%, 46%)`],
+    },
+  },
+  series: [{
+    name: 'Median tok/s',
+    type: 'heatmap',
+    data: heatPoints,
+    label: {
+      show: true, fontSize: 10,
+      color: t.ink,
+      formatter: p => fmt(p.value[2]),
+    },
+    itemStyle: { borderRadius: 4, borderColor: t.card, borderWidth: 2 },
+    emphasis: { itemStyle: { shadowBlur: 8, shadowColor: 'rgba(0,0,0,0.35)' } },
+  }],
+}));
 
 function renderTable(el, rows, firstLabel) {
   const showPrompt = rows.some(r => r.prompt_tps != null);

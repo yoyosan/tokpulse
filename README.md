@@ -52,7 +52,7 @@ When a coding session feels slow, TokPulse splits your time into three buckets:
 
 ## Offline HTML Dashboards & Reporting
 
-Run `tokpulse report --open` (or press **`⌘C`** in the menu bar) to generate self-contained, strictly offline HTML dashboards (Chart.js bundled, `default-src 'none'` CSP) for **every provider** plus a **unified all-providers comparison**:
+Run `tokpulse report --open` (or press **`⌘C`** in the menu bar) to generate self-contained, strictly offline HTML dashboards (**Apache ECharts 6** bundled, interactive zoom/crosshairs/PNG export, `default-src 'none'` CSP) for **every provider** plus a **unified all-providers comparison**:
 
 ### All-Providers Comparison Dashboard (`compare.html`)
 Side-by-side output TPS, rolling 7-day baselines, long-reply (`≥500 tok`) speed, effective wall-clock speed, apples-to-apples **visible `chars/s`**, prompt-read tok/s, TTFT, KV-cache hit rate, model time share, and API-equivalent cost:
