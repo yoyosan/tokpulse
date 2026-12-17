@@ -1,4 +1,6 @@
-use crate::engine::{diagnose_window, percentile, rolling_7d_baselines, slowest_tools, wall_effective};
+use crate::engine::{
+    diagnose_window, percentile, rolling_7d_baselines, slowest_tools, wall_effective,
+};
 use crate::model::{Diagnosis, ProviderId, RequestRecord};
 use crate::providers::{collect_provider, collect_provider_recent};
 use chrono::{DateTime, Local, TimeZone};
@@ -70,13 +72,10 @@ impl LiveSnapshot {
             .map(|v| format!("{v:.0}"))
             .unwrap_or_else(|| "–".to_string());
 
-        let alert = st
-            .diagnosis
-            .as_ref()
-            .and_then(|d| match d.category {
-                "healthy" => None,
-                _ => Some(d.badge),
-            });
+        let alert = st.diagnosis.as_ref().and_then(|d| match d.category {
+            "healthy" => None,
+            _ => Some(d.badge),
+        });
 
         match alert {
             Some(dot) => format!("{dot} {speed} · {eff}"),
@@ -102,15 +101,27 @@ impl LiveSnapshot {
         lines.push(String::new());
         for p in &self.providers {
             let status = if p.active {
-                let s = p.last_tps.or(p.win5_tps).map(|v| format!("{v:.0}")).unwrap_or_else(|| "–".into());
-                let e = p.win5_eff.map(|v| format!("{v:.0}")).unwrap_or_else(|| "–".into());
+                let s = p
+                    .last_tps
+                    .or(p.win5_tps)
+                    .map(|v| format!("{v:.0}"))
+                    .unwrap_or_else(|| "–".into());
+                let e = p
+                    .win5_eff
+                    .map(|v| format!("{v:.0}"))
+                    .unwrap_or_else(|| "–".into());
                 format!("{s} · {e} eff")
             } else if let Some(b) = p.base_7d {
                 format!("idle ({b:.0} 7d)")
             } else {
                 "idle".to_string()
             };
-            lines.push(format!("{} {}: {}", p.id.glyph(), p.id.display_name(), status));
+            lines.push(format!(
+                "{} {}: {}",
+                p.id.glyph(),
+                p.id.display_name(),
+                status
+            ));
         }
         lines.join("\n")
     }
@@ -146,7 +157,11 @@ pub fn collect_live_snapshot(
         .par_iter()
         .map(|&id| {
             let mut recs = collect_provider_recent(id, BURN_WINDOW_SECS as u64 + 120);
-            recs.sort_by(|a, b| a.end.partial_cmp(&b.end).unwrap_or(std::cmp::Ordering::Equal));
+            recs.sort_by(|a, b| {
+                a.end
+                    .partial_cmp(&b.end)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
 
             let empty_base = HashMap::new();
             let base_map = baselines.get(&id).unwrap_or(&empty_base);
@@ -158,12 +173,19 @@ pub fn collect_live_snapshot(
             let active = !win5.is_empty();
 
             let last_tps = win5.iter().rev().find_map(|r| r.tps());
-            let clean5: Vec<&RequestRecord> =
-                win5.iter().copied().filter(|r| r.is_clean_speed()).collect();
+            let clean5: Vec<&RequestRecord> = win5
+                .iter()
+                .copied()
+                .filter(|r| r.is_clean_speed())
+                .collect();
             let win5_tps = if !clean5.is_empty() {
                 let tok: u64 = clean5.iter().map(|r| r.output_tokens).sum();
                 let sec: f64 = clean5.iter().map(|r| r.dur()).sum();
-                if sec > 0.0 { Some(tok as f64 / sec) } else { None }
+                if sec > 0.0 {
+                    Some(tok as f64 / sec)
+                } else {
+                    None
+                }
             } else {
                 None
             };
@@ -193,7 +215,9 @@ pub fn collect_live_snapshot(
 
             let burn30_tokens: u64 = win30
                 .iter()
-                .map(|r| r.output_tokens + r.input_tokens + r.cache_write_tokens + r.cache_read_tokens)
+                .map(|r| {
+                    r.output_tokens + r.input_tokens + r.cache_write_tokens + r.cache_read_tokens
+                })
                 .sum();
             let burn30_usd: f64 = win30.iter().map(|r| r.cost_usd()).sum();
 

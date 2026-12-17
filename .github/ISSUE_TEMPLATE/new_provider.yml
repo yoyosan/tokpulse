@@ -1,0 +1,24 @@
+name: New Provider Adapter Request
+description: Request support for another local AI coding agent (Cursor, OpenCode, Cline, Aider, etc.)
+labels: ["provider-adapter", "enhancement"]
+body:
+  - type: input
+    id: agent_name
+    attributes:
+      label: Coding Agent Name
+      placeholder: "e.g., Cursor, OpenCode, Cline, Windsurf, Aider"
+    validations:
+      required: true
+  - type: textarea
+    id: log_location
+    attributes:
+      label: Local Log File Location(s)
+      description: Where does this agent store local session/token logs on macOS, Linux, or Windows?
+    validations:
+      required: true
+  - type: textarea
+    id: sample
+    attributes:
+      label: Anonymized Sample Log Line(s)
+      description: Paste 1–2 redacted JSONL/SQLite rows showing timestamps and token counts (strip any code/prompts).
+      render: json

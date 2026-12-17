@@ -18,11 +18,7 @@ pub fn percentile(xs: &[f64], q: f64) -> Option<f64> {
 /// Merge overlapping `[start, end]` intervals to compute true wall-clock duration
 /// across concurrent sessions / subagents without double-counting overlap.
 pub fn merged_duration(intervals: &[(f64, f64)]) -> f64 {
-    let mut valid: Vec<(f64, f64)> = intervals
-        .iter()
-        .copied()
-        .filter(|(s, e)| e > s)
-        .collect();
+    let mut valid: Vec<(f64, f64)> = intervals.iter().copied().filter(|(s, e)| e > s).collect();
     if valid.is_empty() {
         return 0.0;
     }
@@ -87,7 +83,14 @@ pub fn wall_effective(recs: &[&RequestRecord]) -> (Option<f64>, usize) {
         .collect();
     let wall = merged_duration(&intervals);
     let sessions: HashSet<&str> = recs.iter().map(|r| r.session_id.as_str()).collect();
-    (if wall > 0.0 { Some(tok as f64 / wall) } else { None }, sessions.len())
+    (
+        if wall > 0.0 {
+            Some(tok as f64 / wall)
+        } else {
+            None
+        },
+        sessions.len(),
+    )
 }
 
 /// Attribute tool execution time to specific tool names, sorted slowest first.
@@ -156,7 +159,11 @@ pub fn diagnose_window(
     if window.is_empty() {
         return None;
     }
-    let clean: Vec<&RequestRecord> = window.iter().copied().filter(|r| r.is_clean_speed()).collect();
+    let clean: Vec<&RequestRecord> = window
+        .iter()
+        .copied()
+        .filter(|r| r.is_clean_speed())
+        .collect();
     let tok: u64 = window.iter().map(|r| r.output_tokens).sum();
     let model_sec: f64 = window.iter().map(|r| r.dur().max(0.0)).sum();
     let tool_sec: f64 = window.iter().map(|r| r.tool_exec_sec).sum();
@@ -189,7 +196,8 @@ pub fn diagnose_window(
     } else {
         None
     };
-    let think_share = window.iter().map(|r| r.thinking_tokens).sum::<u64>() as f64 / tok.max(1) as f64;
+    let think_share =
+        window.iter().map(|r| r.thinking_tokens).sum::<u64>() as f64 / tok.max(1) as f64;
     let non_model_share = (tool_sec + harness_sec) / act;
     let ctx_lim = provider.context_window(&latest.model);
     let ctx_fill = latest.prompt_tokens() as f64 / ctx_lim as f64;
@@ -243,7 +251,11 @@ pub fn diagnose_window(
             return Some(Diagnosis {
                 badge: "🟠",
                 category: "cache_miss_prefill",
-                headline: format!("Cache-miss prefill: TTFT {:.1}s (cache hit {:.0}%)", tt, ch * 100.0),
+                headline: format!(
+                    "Cache-miss prefill: TTFT {:.1}s (cache hit {:.0}%)",
+                    tt,
+                    ch * 100.0
+                ),
                 detail: "KV cache invalidated — check dynamic system prompt/hooks".to_string(),
             });
         }
@@ -251,7 +263,11 @@ pub fn diagnose_window(
             return Some(Diagnosis {
                 badge: "🟠",
                 category: "provider_queue",
-                headline: format!("Provider queue / prefill lag: TTFT {:.1}s (cache {:.0}%)", tt, ch * 100.0),
+                headline: format!(
+                    "Provider queue / prefill lag: TTFT {:.1}s (cache {:.0}%)",
+                    tt,
+                    ch * 100.0
+                ),
                 detail,
             });
         }
@@ -261,7 +277,12 @@ pub fn diagnose_window(
             .first()
             .map(|(n, s)| format!("{n} {:.0}s", s))
             .unwrap_or_else(|| {
-                if harness_sec > tool_sec { "harness hooks" } else { "local tools" }.to_string()
+                if harness_sec > tool_sec {
+                    "harness hooks"
+                } else {
+                    "local tools"
+                }
+                .to_string()
             });
         return Some(Diagnosis {
             badge: "🟡",

@@ -1,0 +1,41 @@
+name: Bug Report
+description: Report a bug, inaccurate metric, or OS-specific issue
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Linux (Wayland)
+        - Linux (X11)
+        - Windows 11 / 10
+    validations:
+      required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Affected Coding Agent
+      options:
+        - Claude Code
+        - Gemini (Antigravity)
+        - Codex / ChatGPT
+        - Kimi Code
+        - ZCode / GLM
+        - All / Tray / CLI
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Please share what you expected vs. what happened (no private prompt contents!).
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `tokpulse doctor`
+      render: text

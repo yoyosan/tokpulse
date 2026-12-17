@@ -16,7 +16,10 @@ fn day_str(ts: f64) -> String {
 }
 
 pub fn build_provider_payload(id: ProviderId, allr: &[RequestRecord]) -> Value {
-    let valid: Vec<&RequestRecord> = allr.iter().filter(|r| (0.0..=900.0).contains(&r.dur())).collect();
+    let valid: Vec<&RequestRecord> = allr
+        .iter()
+        .filter(|r| (0.0..=900.0).contains(&r.dur()))
+        .collect();
     let recs: Vec<&RequestRecord> = allr.iter().filter(|r| r.is_clean_speed()).collect();
     let baselines = rolling_7d_baselines(allr);
 
@@ -91,9 +94,12 @@ pub fn build_provider_payload(id: ProviderId, allr: &[RequestRecord]) -> Value {
     for r in &recs {
         if let (Some(dt), Some(tps)) = (DateTime::from_timestamp(r.end as i64, 0), r.tps()) {
             let l = dt.with_timezone(&Local);
-            hw.entry((l.weekday().num_days_from_monday() as usize, l.hour() as usize))
-                .or_default()
-                .push(tps);
+            hw.entry((
+                l.weekday().num_days_from_monday() as usize,
+                l.hour() as usize,
+            ))
+            .or_default()
+            .push(tps);
         }
     }
     let heat: Vec<Vec<Value>> = (0..7)
@@ -119,9 +125,16 @@ pub fn build_provider_payload(id: ProviderId, allr: &[RequestRecord]) -> Value {
             let ttft_v: Vec<f64> = rs.iter().filter_map(|r| r.ttft()).collect();
             let act: f64 = rs.iter().map(|r| r.active_sec()).sum();
             let out_s: u64 = rs.iter().map(|r| r.output_tokens).sum();
-            let tx_rs: Vec<&RequestRecord> = rs.iter().copied().filter(|r| r.text_chars > 0 && r.dur() >= 0.3).collect();
+            let tx_rs: Vec<&RequestRecord> = rs
+                .iter()
+                .copied()
+                .filter(|r| r.text_chars > 0 && r.dur() >= 0.3)
+                .collect();
             let vis_cps = if !tx_rs.is_empty() {
-                Some(tx_rs.iter().map(|r| r.text_chars).sum::<u64>() as f64 / tx_rs.iter().map(|r| r.dur()).sum::<f64>())
+                Some(
+                    tx_rs.iter().map(|r| r.text_chars).sum::<u64>() as f64
+                        / tx_rs.iter().map(|r| r.dur()).sum::<f64>(),
+                )
             } else {
                 None
             };
@@ -142,7 +155,11 @@ pub fn build_provider_payload(id: ProviderId, allr: &[RequestRecord]) -> Value {
         .collect();
 
     let all_tps: Vec<f64> = recs.iter().filter_map(|r| r.tps()).collect();
-    let long_tps: Vec<f64> = recs.iter().filter(|r| r.output_tokens >= 500).filter_map(|r| r.tps()).collect();
+    let long_tps: Vec<f64> = recs
+        .iter()
+        .filter(|r| r.output_tokens >= 500)
+        .filter_map(|r| r.tps())
+        .collect();
     let ttfts: Vec<f64> = valid.iter().filter_map(|r| r.ttft()).collect();
     let ptps: Vec<f64> = valid.iter().filter_map(|r| r.prompt_tps()).collect();
     let prefill: Vec<f64> = valid.iter().filter_map(|r| r.prefill_tps()).collect();
@@ -151,9 +168,16 @@ pub fn build_provider_payload(id: ProviderId, allr: &[RequestRecord]) -> Value {
     let out_valid: u64 = valid.iter().map(|r| r.output_tokens).sum();
     let prompt_all: u64 = allr.iter().map(|r| r.prompt_tokens()).sum();
     let out_all: u64 = allr.iter().map(|r| r.output_tokens).sum();
-    let tx_valid: Vec<&RequestRecord> = valid.iter().copied().filter(|r| r.text_chars > 0 && r.dur() >= 0.3).collect();
+    let tx_valid: Vec<&RequestRecord> = valid
+        .iter()
+        .copied()
+        .filter(|r| r.text_chars > 0 && r.dur() >= 0.3)
+        .collect();
     let vis_cps = if !tx_valid.is_empty() {
-        Some(tx_valid.iter().map(|r| r.text_chars).sum::<u64>() as f64 / tx_valid.iter().map(|r| r.dur()).sum::<f64>())
+        Some(
+            tx_valid.iter().map(|r| r.text_chars).sum::<u64>() as f64
+                / tx_valid.iter().map(|r| r.dur()).sum::<f64>(),
+        )
     } else {
         None
     };

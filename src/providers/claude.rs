@@ -22,7 +22,9 @@ impl ProviderAdapter for ClaudeAdapter {
     }
 
     fn collect_since(&self, min_mtime: Option<SystemTime>) -> Vec<RequestRecord> {
-        let Some(root) = self.default_root() else { return vec![] };
+        let Some(root) = self.default_root() else {
+            return vec![];
+        };
         if !root.is_dir() {
             return vec![];
         }
@@ -45,7 +47,9 @@ impl ProviderAdapter for ClaudeAdapter {
 }
 
 fn project_of(root: &Path, path: &Path) -> String {
-    let rel = path.strip_prefix(root).ok()
+    let rel = path
+        .strip_prefix(root)
+        .ok()
         .and_then(|p| p.components().next())
         .and_then(|c| c.as_os_str().to_str())
         .unwrap_or("?");
@@ -55,14 +59,24 @@ fn project_of(root: &Path, path: &Path) -> String {
             s = tail.to_string();
         }
     }
-    s.replace("--claude-worktrees-", " ⎇ ").trim_matches('-').to_string()
+    s.replace("--claude-worktrees-", " ⎇ ")
+        .trim_matches('-')
+        .to_string()
 }
 
 fn parse_file(root: &Path, path: &Path) -> Vec<RequestRecord> {
-    let Ok(f) = File::open(path) else { return vec![] };
+    let Ok(f) = File::open(path) else {
+        return vec![];
+    };
     let reader = BufReader::new(f);
     let is_sub = path.to_string_lossy().contains("subagents");
-    let sid = path.file_stem().and_then(|s| s.to_str()).unwrap_or("?").chars().take(12).collect::<String>();
+    let sid = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("?")
+        .chars()
+        .take(12)
+        .collect::<String>();
     let proj = project_of(root, path);
 
     let mut reqs: HashMap<String, RequestRecord> = HashMap::new();
@@ -76,9 +90,15 @@ fn parse_file(root: &Path, path: &Path) -> Vec<RequestRecord> {
         if !line.contains("\"timestamp\"") {
             continue;
         }
-        let Ok(d) = serde_json::from_str::<Value>(&line) else { continue };
-        let Some(kind) = d.get("type").and_then(|v| v.as_str()) else { continue };
-        let Some(t) = d.get("timestamp").and_then(|v| v.as_str()).and_then(iso_ts) else { continue };
+        let Ok(d) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        let Some(kind) = d.get("type").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(t) = d.get("timestamp").and_then(|v| v.as_str()).and_then(iso_ts) else {
+            continue;
+        };
 
         if kind != "assistant" {
             if d.get("isMeta").and_then(|v| v.as_bool()).unwrap_or(false) {
@@ -87,19 +107,28 @@ fn parse_file(root: &Path, path: &Path) -> Vec<RequestRecord> {
             if kind == "api-request" {
                 start_api = Some(t);
             } else if kind == "user" {
-                start_user = Some(match start_user { Some(prev) => prev.max(t), None => t });
+                start_user = Some(match start_user {
+                    Some(prev) => prev.max(t),
+                    None => t,
+                });
             }
             continue;
         }
 
-        let Some(msg) = d.get("message") else { continue };
+        let Some(msg) = d.get("message") else {
+            continue;
+        };
         let model = msg.get("model").and_then(|v| v.as_str()).unwrap_or("?");
         if model == "<synthetic>" {
             continue;
         }
         let Some(u) = msg.get("usage") else { continue };
-        let Some(out_tok) = u.get("output_tokens").and_then(|v| v.as_u64()) else { continue };
-        let rid = d.get("requestId").and_then(|v| v.as_str())
+        let Some(out_tok) = u.get("output_tokens").and_then(|v| v.as_u64()) else {
+            continue;
+        };
+        let rid = d
+            .get("requestId")
+            .and_then(|v| v.as_str())
             .or_else(|| msg.get("id").and_then(|v| v.as_str()))
             .unwrap_or("")
             .to_string();
@@ -107,14 +136,27 @@ fn parse_file(root: &Path, path: &Path) -> Vec<RequestRecord> {
             continue;
         }
 
-        let think = u.pointer("/output_tokens_details/thinking_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
+        let think = u
+            .pointer("/output_tokens_details/thinking_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
         let mut text_chars = 0u64;
         let mut tools_here = Vec::new();
         if let Some(arr) = msg.get("content").and_then(|v| v.as_array()) {
             for c in arr {
                 match c.get("type").and_then(|v| v.as_str()) {
-                    Some("text") => text_chars += c.get("text").and_then(|v| v.as_str()).map(|s| s.len() as u64).unwrap_or(0),
-                    Some("tool_use") => if let Some(n) = c.get("name").and_then(|v| v.as_str()) { tools_here.push(n.to_string()); },
+                    Some("text") => {
+                        text_chars += c
+                            .get("text")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.len() as u64)
+                            .unwrap_or(0)
+                    }
+                    Some("tool_use") => {
+                        if let Some(n) = c.get("name").and_then(|v| v.as_str()) {
+                            tools_here.push(n.to_string());
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -131,7 +173,11 @@ fn parse_file(root: &Path, path: &Path) -> Vec<RequestRecord> {
             }
             prev_end = Some(prev_end.map(|pe| pe.max(r.end)).unwrap_or(r.end));
         } else {
-            let start = match (start_api.filter(|&s| s <= t), start_user.filter(|&s| s <= t), prev_end.filter(|&s| s <= t)) {
+            let start = match (
+                start_api.filter(|&s| s <= t),
+                start_user.filter(|&s| s <= t),
+                prev_end.filter(|&s| s <= t),
+            ) {
                 (Some(sa), _, _) => sa,
                 (None, Some(su), _) => su,
                 (None, None, Some(pe)) => pe,
@@ -161,8 +207,14 @@ fn parse_file(root: &Path, path: &Path) -> Vec<RequestRecord> {
                 first_block: Some(t),
                 output_tokens: out_tok,
                 input_tokens: u.get("input_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
-                cache_read_tokens: u.get("cache_read_input_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
-                cache_write_tokens: u.get("cache_creation_input_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
+                cache_read_tokens: u
+                    .get("cache_read_input_tokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0),
+                cache_write_tokens: u
+                    .get("cache_creation_input_tokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0),
                 thinking_tokens: think,
                 text_chars,
                 model: model.to_string(),
@@ -179,5 +231,8 @@ fn parse_file(root: &Path, path: &Path) -> Vec<RequestRecord> {
         }
     }
 
-    order.into_iter().filter_map(|id| reqs.remove(&id)).collect()
+    order
+        .into_iter()
+        .filter_map(|id| reqs.remove(&id))
+        .collect()
 }

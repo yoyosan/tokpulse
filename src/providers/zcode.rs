@@ -20,7 +20,9 @@ impl ProviderAdapter for ZCodeAdapter {
     }
 
     fn collect_since(&self, min_mtime: Option<SystemTime>) -> Vec<RequestRecord> {
-        let Some(root) = self.default_root() else { return vec![] };
+        let Some(root) = self.default_root() else {
+            return vec![];
+        };
         if !root.is_dir() {
             return vec![];
         }
@@ -31,7 +33,10 @@ impl ProviderAdapter for ZCodeAdapter {
                 e.file_type().is_file()
                     && e.file_name()
                         .to_str()
-                        .map(|n| (n.starts_with("model-io-sess_") || n.starts_with("model-io-session_")) && n.ends_with(".jsonl"))
+                        .map(|n| {
+                            (n.starts_with("model-io-sess_") || n.starts_with("model-io-session_"))
+                                && n.ends_with(".jsonl")
+                        })
                         .unwrap_or(false)
                     && file_modified_since(e.path(), min_mtime)
             })
@@ -53,37 +58,77 @@ fn norm_sid(raw: &str) -> String {
 }
 
 fn parse_rollout(path: &Path) -> Vec<RequestRecord> {
-    let Ok(f) = File::open(path) else { return vec![] };
+    let Ok(f) = File::open(path) else {
+        return vec![];
+    };
     let mut out = Vec::new();
     let mut prev_tools: Vec<String> = Vec::new();
     for line in BufReader::new(f).lines().map_while(Result::ok) {
         if !line.contains("\"outputTokens\"") {
             continue;
         }
-        let Ok(d) = serde_json::from_str::<Value>(&line) else { continue };
-        if d.get("querySource").and_then(|v| v.as_str()).unwrap_or("main_turn") != "main_turn" {
+        let Ok(d) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if d.get("querySource")
+            .and_then(|v| v.as_str())
+            .unwrap_or("main_turn")
+            != "main_turn"
+        {
             continue;
         }
-        let Some(resp) = d.get("response") else { continue };
+        let Some(resp) = d.get("response") else {
+            continue;
+        };
         let Some(u) = resp.get("usage") else { continue };
         let out_tok = u.get("outputTokens").and_then(|v| v.as_u64()).unwrap_or(0);
-        if out_tok == 0 { continue; }
-        let Some(s) = d.get("startedAt").and_then(|v| v.as_str()).and_then(iso_ts) else { continue };
-        let mut e = match d.get("completedAt").and_then(|v| v.as_str()).and_then(iso_ts) {
+        if out_tok == 0 {
+            continue;
+        }
+        let Some(s) = d.get("startedAt").and_then(|v| v.as_str()).and_then(iso_ts) else {
+            continue;
+        };
+        let mut e = match d
+            .get("completedAt")
+            .and_then(|v| v.as_str())
+            .and_then(iso_ts)
+        {
             Some(v) => v,
             None => continue,
         };
-        if let Some(ms) = d.get("durationMs").and_then(|v| v.as_f64()).filter(|&ms| ms > 0.0) {
+        if let Some(ms) = d
+            .get("durationMs")
+            .and_then(|v| v.as_f64())
+            .filter(|&ms| ms > 0.0)
+        {
             e = s + ms / 1000.0;
         }
-        let next_tools: Vec<String> = resp.get("toolCalls")
+        let next_tools: Vec<String> = resp
+            .get("toolCalls")
             .and_then(|v| v.as_array())
-            .map(|arr| arr.iter().filter_map(|tc| tc.get("toolName").or_else(|| tc.get("name")).and_then(|v| v.as_str()).map(String::from)).collect())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|tc| {
+                        tc.get("toolName")
+                            .or_else(|| tc.get("name"))
+                            .and_then(|v| v.as_str())
+                            .map(String::from)
+                    })
+                    .collect()
+            })
             .unwrap_or_default();
         let pt = std::mem::replace(&mut prev_tools, next_tools);
 
-        let rz_chars = resp.get("reasoningText").and_then(|v| v.as_str()).map(|s| s.len() as u64).unwrap_or(0);
-        let tx_chars = resp.get("text").and_then(|v| v.as_str()).map(|s| s.len() as u64).unwrap_or(0);
+        let rz_chars = resp
+            .get("reasoningText")
+            .and_then(|v| v.as_str())
+            .map(|s| s.len() as u64)
+            .unwrap_or(0);
+        let tx_chars = resp
+            .get("text")
+            .and_then(|v| v.as_str())
+            .map(|s| s.len() as u64)
+            .unwrap_or(0);
         out.push(RequestRecord {
             provider: ProviderId::ZCode,
             start: s,
@@ -91,11 +136,21 @@ fn parse_rollout(path: &Path) -> Vec<RequestRecord> {
             first_block: None,
             output_tokens: out_tok,
             input_tokens: u.get("inputTokens").and_then(|v| v.as_u64()).unwrap_or(0),
-            cache_read_tokens: u.get("cacheReadTokens").and_then(|v| v.as_u64()).unwrap_or(0),
-            cache_write_tokens: u.get("cacheWriteTokens").and_then(|v| v.as_u64()).unwrap_or(0),
+            cache_read_tokens: u
+                .get("cacheReadTokens")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0),
+            cache_write_tokens: u
+                .get("cacheWriteTokens")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0),
             thinking_tokens: rz_chars / 4,
             text_chars: tx_chars,
-            model: d.pointer("/model/modelId").and_then(|v| v.as_str()).unwrap_or("?").to_string(),
+            model: d
+                .pointer("/model/modelId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("?")
+                .to_string(),
             session_id: norm_sid(d.get("sessionId").and_then(|v| v.as_str()).unwrap_or("")),
             project: "zcode".to_string(),
             is_subagent: false,

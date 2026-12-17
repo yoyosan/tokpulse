@@ -87,8 +87,20 @@ impl ProviderId {
         let ml = model.to_lowercase();
         match self {
             Self::Gemini => 1_000_000,
-            Self::Claude => if ml.contains("1m") { 1_000_000 } else { 200_000 },
-            Self::Codex => if ml.contains("astra") { 400_000 } else { 272_000 },
+            Self::Claude => {
+                if ml.contains("1m") {
+                    1_000_000
+                } else {
+                    200_000
+                }
+            }
+            Self::Codex => {
+                if ml.contains("astra") {
+                    400_000
+                } else {
+                    272_000
+                }
+            }
             Self::Kimi => 256_000,
             Self::ZCode => 200_000,
         }
@@ -99,27 +111,45 @@ impl ProviderId {
         let ml = model.to_lowercase();
         match self {
             Self::Claude => {
-                if ml.contains("fable") { (10.0, 50.0, 12.50, 0.25) }
-                else if ml.contains("opus-5-5") { (4.0, 20.0, 5.0, 0.20) }
-                else if ml.contains("sonnet-5-5") { (2.0, 10.0, 2.50, 0.10) }
-                else if ml.contains("sonnet") { (2.0, 10.0, 2.50, 0.20) }
-                else if ml.contains("haiku") { (1.0, 5.0, 1.25, 0.10) }
-                else { (5.0, 25.0, 6.25, 0.50) }
+                if ml.contains("fable") {
+                    (10.0, 50.0, 12.50, 0.25)
+                } else if ml.contains("opus-5-5") {
+                    (4.0, 20.0, 5.0, 0.20)
+                } else if ml.contains("sonnet-5-5") {
+                    (2.0, 10.0, 2.50, 0.10)
+                } else if ml.contains("sonnet") {
+                    (2.0, 10.0, 2.50, 0.20)
+                } else if ml.contains("haiku") {
+                    (1.0, 5.0, 1.25, 0.10)
+                } else {
+                    (5.0, 25.0, 6.25, 0.50)
+                }
             }
             Self::Gemini => {
-                if ml.contains("hydrogen") { (1.25, 10.0, 1.25, 0.125) }
-                else if ml.contains("flash") { (0.30, 2.50, 0.30, 0.03) }
-                else { (2.50, 15.0, 2.50, 0.25) }
+                if ml.contains("hydrogen") {
+                    (1.25, 10.0, 1.25, 0.125)
+                } else if ml.contains("flash") {
+                    (0.30, 2.50, 0.30, 0.03)
+                } else {
+                    (2.50, 15.0, 2.50, 0.25)
+                }
             }
             Self::Codex => {
-                if ml.contains("astra") { (10.0, 50.0, 10.0, 1.0) }
-                else if ml.contains("6.2-sol") { (3.0, 15.0, 3.0, 0.30) }
-                else { (2.0, 10.0, 2.0, 0.15) }
+                if ml.contains("astra") {
+                    (10.0, 50.0, 10.0, 1.0)
+                } else if ml.contains("6.2-sol") {
+                    (3.0, 15.0, 3.0, 0.30)
+                } else {
+                    (2.0, 10.0, 2.0, 0.15)
+                }
             }
             Self::Kimi => (0.60, 2.50, 0.60, 0.15),
             Self::ZCode => {
-                if ml.contains("flash") { (0.15, 0.50, 0.15, 0.03) }
-                else { (1.40, 4.40, 1.40, 0.26) }
+                if ml.contains("flash") {
+                    (0.15, 0.50, 0.15, 0.03)
+                } else {
+                    (1.40, 4.40, 1.40, 0.26)
+                }
             }
         }
     }
@@ -190,7 +220,11 @@ impl RequestRecord {
             return None;
         }
         let v = pt as f64 / tt;
-        if v <= 2_000_000.0 { Some(v) } else { None }
+        if v <= 2_000_000.0 {
+            Some(v)
+        } else {
+            None
+        }
     }
 
     pub fn prefill_tps(&self) -> Option<f64> {
@@ -200,7 +234,11 @@ impl RequestRecord {
             return None;
         }
         let v = up as f64 / tt;
-        if v <= 500_000.0 { Some(v) } else { None }
+        if v <= 500_000.0 {
+            Some(v)
+        } else {
+            None
+        }
     }
 
     pub fn prompt_rate(&self) -> Option<f64> {
@@ -210,7 +248,11 @@ impl RequestRecord {
             return None;
         }
         let v = pt as f64 / d;
-        if v <= 2_000_000.0 { Some(v) } else { None }
+        if v <= 2_000_000.0 {
+            Some(v)
+        } else {
+            None
+        }
     }
 
     pub fn cost_usd(&self) -> f64 {

@@ -21,7 +21,9 @@ impl ProviderAdapter for KimiAdapter {
     }
 
     fn collect_since(&self, min_mtime: Option<SystemTime>) -> Vec<RequestRecord> {
-        let Some(root) = self.default_root() else { return vec![] };
+        let Some(root) = self.default_root() else {
+            return vec![];
+        };
         if !root.is_dir() {
             return vec![];
         }
@@ -36,23 +38,34 @@ impl ProviderAdapter for KimiAdapter {
             .map(|e| e.into_path())
             .collect();
 
-        files.par_iter().flat_map(|p| parse_wire(&root, p)).collect()
+        files
+            .par_iter()
+            .flat_map(|p| parse_wire(&root, p))
+            .collect()
     }
 }
 
 fn parse_wire(root: &Path, path: &Path) -> Vec<RequestRecord> {
-    let Ok(f) = File::open(path) else { return vec![] };
+    let Ok(f) = File::open(path) else {
+        return vec![];
+    };
     let path_str = path.to_string_lossy();
     let is_sub = !path_str.contains("/agents/main/") && !path_str.contains("\\agents\\main\\");
-    let proj = path.strip_prefix(root).ok()
+    let proj = path
+        .strip_prefix(root)
+        .ok()
         .and_then(|p| p.components().next())
         .and_then(|c| c.as_os_str().to_str())
         .map(|wd| {
             let b = wd.strip_prefix("wd_").unwrap_or(wd);
-            b.rsplit_once('_').map(|(head, _)| head).unwrap_or(b).to_string()
+            b.rsplit_once('_')
+                .map(|(head, _)| head)
+                .unwrap_or(b)
+                .to_string()
         })
         .unwrap_or_else(|| "?".to_string());
-    let sid = path.components()
+    let sid = path
+        .components()
         .filter_map(|c| c.as_os_str().to_str())
         .find_map(|s| s.strip_prefix("session_"))
         .map(|s| s.chars().take(8).collect::<String>())
@@ -69,12 +82,18 @@ fn parse_wire(root: &Path, path: &Path) -> Vec<RequestRecord> {
         if !line.contains("\"time\"") {
             continue;
         }
-        let Ok(d) = serde_json::from_str::<Value>(&line) else { continue };
-        let Some(t_ms) = d.get("time").and_then(|v| v.as_f64()) else { continue };
+        let Ok(d) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        let Some(t_ms) = d.get("time").and_then(|v| v.as_f64()) else {
+            continue;
+        };
         let ts = t_ms / 1000.0;
         match d.get("type").and_then(|v| v.as_str()) {
             Some("profile.bind") => {
-                if let Some(m) = d.get("modelAlias").and_then(|v| v.as_str()) { cur_model = m.to_string(); }
+                if let Some(m) = d.get("modelAlias").and_then(|v| v.as_str()) {
+                    cur_model = m.to_string();
+                }
             }
             Some("context.append_loop_event") => {
                 let Some(ev) = d.get("event") else { continue };
@@ -82,7 +101,11 @@ fn parse_wire(root: &Path, path: &Path) -> Vec<RequestRecord> {
                     Some("step.begin") => step_start = Some(ts),
                     Some("tool.result") => last_tool_res = Some(ts),
                     Some("tool.call") => {
-                        if let Some(n) = ev.get("name").and_then(|v| v.as_str()).or_else(|| ev.pointer("/call/name").and_then(|v| v.as_str())) {
+                        if let Some(n) = ev
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .or_else(|| ev.pointer("/call/name").and_then(|v| v.as_str()))
+                        {
                             last_tools.push(n.to_string());
                         }
                     }
@@ -91,11 +114,20 @@ fn parse_wire(root: &Path, path: &Path) -> Vec<RequestRecord> {
                             if let Some(part) = ev.get("part") {
                                 match part.get("type").and_then(|v| v.as_str()) {
                                     Some("think") => {
-                                        let len = part.get("think").or_else(|| part.get("text")).and_then(|v| v.as_str()).map(|s| s.len() as u64).unwrap_or(0);
+                                        let len = part
+                                            .get("think")
+                                            .or_else(|| part.get("text"))
+                                            .and_then(|v| v.as_str())
+                                            .map(|s| s.len() as u64)
+                                            .unwrap_or(0);
                                         last.thinking_tokens += len / 4;
                                     }
                                     Some("text") => {
-                                        last.text_chars += part.get("text").and_then(|v| v.as_str()).map(|s| s.len() as u64).unwrap_or(0);
+                                        last.text_chars += part
+                                            .get("text")
+                                            .and_then(|v| v.as_str())
+                                            .map(|s| s.len() as u64)
+                                            .unwrap_or(0);
                                     }
                                     _ => {}
                                 }
@@ -107,10 +139,14 @@ fn parse_wire(root: &Path, path: &Path) -> Vec<RequestRecord> {
             }
             Some("usage.record") => {
                 let s = step_start.take();
-                let Some(s) = s.filter(|&s| ts > s) else { continue };
+                let Some(s) = s.filter(|&s| ts > s) else {
+                    continue;
+                };
                 let Some(u) = d.get("usage") else { continue };
                 let out_tok = u.get("output").and_then(|v| v.as_u64()).unwrap_or(0);
-                if out_tok == 0 { continue; }
+                if out_tok == 0 {
+                    continue;
+                }
                 let (mut tool_exec, mut harness) = (0.0, 0.0);
                 if let Some(pe) = prev_end {
                     let gap = s - pe;
@@ -132,11 +168,21 @@ fn parse_wire(root: &Path, path: &Path) -> Vec<RequestRecord> {
                     first_block: None,
                     output_tokens: out_tok,
                     input_tokens: u.get("inputOther").and_then(|v| v.as_u64()).unwrap_or(0),
-                    cache_read_tokens: u.get("inputCacheRead").and_then(|v| v.as_u64()).unwrap_or(0),
-                    cache_write_tokens: u.get("inputCacheCreation").and_then(|v| v.as_u64()).unwrap_or(0),
+                    cache_read_tokens: u
+                        .get("inputCacheRead")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0),
+                    cache_write_tokens: u
+                        .get("inputCacheCreation")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0),
                     thinking_tokens: 0,
                     text_chars: 0,
-                    model: d.get("model").and_then(|v| v.as_str()).unwrap_or(&cur_model).to_string(),
+                    model: d
+                        .get("model")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(&cur_model)
+                        .to_string(),
                     session_id: sid.clone(),
                     project: proj.clone(),
                     is_subagent: is_sub,

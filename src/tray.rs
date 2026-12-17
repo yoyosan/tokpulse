@@ -1,4 +1,6 @@
-use crate::live::{collect_live_snapshot, compute_all_baselines, fmt_tokens, LiveSnapshot, ProviderLiveState};
+use crate::live::{
+    collect_live_snapshot, compute_all_baselines, fmt_tokens, LiveSnapshot, ProviderLiveState,
+};
 use crate::model::ProviderId;
 use crate::providers::collect_provider;
 use crate::report;
@@ -12,7 +14,9 @@ use tao::event::Event;
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 #[cfg(target_os = "macos")]
 use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
+use tray_icon::menu::{
+    CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
+};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 #[derive(Debug)]
@@ -38,7 +42,9 @@ struct TrayConfig {
 
 impl Default for TrayConfig {
     fn default() -> Self {
-        Self { colorful_icon: true }
+        Self {
+            colorful_icon: true,
+        }
     }
 }
 
@@ -121,23 +127,23 @@ fn render_icon(provider: Option<ProviderId>, colorful: bool) -> Icon {
                 match provider {
                     Some(ProviderId::Claude) => (224, 118, 82), // Warm Anthropic terracotta
                     Some(ProviderId::Gemini) => (
-                        lerp_u8(66, 168, t),  // Google blue -> vivid purple sparkle
+                        lerp_u8(66, 168, t), // Google blue -> vivid purple sparkle
                         lerp_u8(133, 85, t),
                         lerp_u8(244, 247, t),
                     ),
-                    Some(ProviderId::Codex) => (16, 185, 129),  // Emerald green
+                    Some(ProviderId::Codex) => (16, 185, 129), // Emerald green
                     Some(ProviderId::Kimi) => (
-                        lerp_u8(37, 56, t),   // Cobalt -> cyan blue
+                        lerp_u8(37, 56, t), // Cobalt -> cyan blue
                         lerp_u8(99, 189, t),
                         lerp_u8(235, 248, t),
                     ),
                     Some(ProviderId::ZCode) => (
-                        lerp_u8(99, 168, t),  // Indigo -> violet
+                        lerp_u8(99, 168, t), // Indigo -> violet
                         lerp_u8(102, 85, t),
                         lerp_u8(241, 247, t),
                     ),
                     None => (
-                        lerp_u8(34, 16, t),   // Cyan -> emerald pulse
+                        lerp_u8(34, 16, t), // Cyan -> emerald pulse
                         lerp_u8(211, 185, t),
                         lerp_u8(238, 129, t),
                     ),
@@ -210,7 +216,9 @@ fn render_icon(provider: Option<ProviderId>, colorful: bool) -> Icon {
 }
 
 fn lerp_u8(a: u8, b: u8, t: f32) -> u8 {
-    (a as f32 + (b as f32 - a as f32) * t).round().clamp(0.0, 255.0) as u8
+    (a as f32 + (b as f32 - a as f32) * t)
+        .round()
+        .clamp(0.0, 255.0) as u8
 }
 
 fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
@@ -258,9 +266,17 @@ fn provider_row_label(p: &ProviderLiveState, is_primary: bool) -> String {
             .prompt_tps_med
             .map(|v| format!(" · {:.0}k/s", v / 1e3))
             .unwrap_or_default();
-        format!("{mark}{} {} — {spd} · {eff}{pr}", p.id.glyph(), p.id.display_name())
+        format!(
+            "{mark}{} {} — {spd} · {eff}{pr}",
+            p.id.glyph(),
+            p.id.display_name()
+        )
     } else if let Some(b) = p.base_7d {
-        format!("{mark}{} {} — idle ({b:.0} 7d base)", p.id.glyph(), p.id.display_name())
+        format!(
+            "{mark}{} {} — idle ({b:.0} 7d base)",
+            p.id.glyph(),
+            p.id.display_name()
+        )
     } else {
         format!("{mark}{} {} — idle", p.id.glyph(), p.id.display_name())
     }
@@ -533,7 +549,8 @@ pub fn run_tray(poll_secs: u64) {
         match event {
             Event::UserEvent(UserEvent::Snapshot(snap)) => {
                 if snap.active_provider != last_provider {
-                    let _ = tray_icon.set_icon(Some(render_icon(snap.active_provider, cfg.colorful_icon)));
+                    let _ = tray_icon
+                        .set_icon(Some(render_icon(snap.active_provider, cfg.colorful_icon)));
                     #[cfg(target_os = "macos")]
                     tray_icon.set_icon_as_template(!cfg.colorful_icon);
                     last_provider = snap.active_provider;
@@ -551,10 +568,17 @@ pub fn run_tray(poll_secs: u64) {
                 } else if id == ID_TOGGLE_COLOR {
                     cfg.colorful_icon = !cfg.colorful_icon;
                     save_config(&cfg);
-                    let _ = tray_icon.set_icon(Some(render_icon(latest_snap.active_provider, cfg.colorful_icon)));
+                    let _ = tray_icon.set_icon(Some(render_icon(
+                        latest_snap.active_provider,
+                        cfg.colorful_icon,
+                    )));
                     #[cfg(target_os = "macos")]
                     tray_icon.set_icon_as_template(!cfg.colorful_icon);
-                    let menu = build_menu(&latest_snap, refreshing.load(Ordering::Relaxed), cfg.colorful_icon);
+                    let menu = build_menu(
+                        &latest_snap,
+                        refreshing.load(Ordering::Relaxed),
+                        cfg.colorful_icon,
+                    );
                     tray_icon.set_menu(Some(Box::new(menu)));
                 } else if id == ID_OPEN_COMPARE {
                     std::thread::spawn(|| {
@@ -573,28 +597,26 @@ pub fn run_tray(poll_secs: u64) {
                         }
                         let _ = open::that(&p);
                     });
-                } else if id == ID_REFRESH_ALL {
-                    if !refreshing.swap(true, Ordering::Relaxed) {
-                        let menu = build_menu(&latest_snap, true, cfg.colorful_icon);
-                        tray_icon.set_menu(Some(Box::new(menu)));
-                        let b_arc = Arc::clone(&baselines);
-                        let r_arc = Arc::clone(&refreshing);
-                        let p_clone = proxy.clone();
-                        std::thread::spawn(move || {
-                            let computed = compute_all_baselines();
-                            {
-                                let mut w = b_arc.write().unwrap();
-                                *w = computed;
-                            }
-                            regenerate_reports();
-                            r_arc.store(false, Ordering::Relaxed);
-                            let snap = {
-                                let r = b_arc.read().unwrap();
-                                collect_live_snapshot(&r)
-                            };
-                            let _ = p_clone.send_event(UserEvent::Snapshot(snap));
-                        });
-                    }
+                } else if id == ID_REFRESH_ALL && !refreshing.swap(true, Ordering::Relaxed) {
+                    let menu = build_menu(&latest_snap, true, cfg.colorful_icon);
+                    tray_icon.set_menu(Some(Box::new(menu)));
+                    let b_arc = Arc::clone(&baselines);
+                    let r_arc = Arc::clone(&refreshing);
+                    let p_clone = proxy.clone();
+                    std::thread::spawn(move || {
+                        let computed = compute_all_baselines();
+                        {
+                            let mut w = b_arc.write().unwrap();
+                            *w = computed;
+                        }
+                        regenerate_reports();
+                        r_arc.store(false, Ordering::Relaxed);
+                        let snap = {
+                            let r = b_arc.read().unwrap();
+                            collect_live_snapshot(&r)
+                        };
+                        let _ = p_clone.send_event(UserEvent::Snapshot(snap));
+                    });
                 }
             }
             _ => {}

@@ -84,7 +84,10 @@ fn macos_autostart(action: AutostartAction) -> Result<(), String> {
             if !status.success() {
                 return Err(format!("launchctl load failed with {status}"));
             }
-            println!("Installed & started macOS LaunchAgent: {}", plist_path.display());
+            println!(
+                "Installed & started macOS LaunchAgent: {}",
+                plist_path.display()
+            );
             Ok(())
         }
         AutostartAction::Uninstall => {
@@ -129,7 +132,9 @@ fn linux_autostart(action: AutostartAction) -> Result<(), String> {
                 exe.display()
             );
             std::fs::write(&unit_path, unit).map_err(|e| e.to_string())?;
-            let _ = Command::new("systemctl").args(["--user", "daemon-reload"]).status();
+            let _ = Command::new("systemctl")
+                .args(["--user", "daemon-reload"])
+                .status();
             let _ = Command::new("systemctl")
                 .args(["--user", "enable", "--now", "tokpulse.service"])
                 .status();
@@ -143,12 +148,18 @@ fn linux_autostart(action: AutostartAction) -> Result<(), String> {
             if unit_path.exists() {
                 std::fs::remove_file(&unit_path).map_err(|e| e.to_string())?;
             }
-            let _ = Command::new("systemctl").args(["--user", "daemon-reload"]).status();
+            let _ = Command::new("systemctl")
+                .args(["--user", "daemon-reload"])
+                .status();
             println!("Removed systemd user unit: {}", unit_path.display());
             Ok(())
         }
         AutostartAction::Status => {
-            println!("systemd unit: {} (exists={})", unit_path.display(), unit_path.exists());
+            println!(
+                "systemd unit: {} (exists={})",
+                unit_path.display(),
+                unit_path.exists()
+            );
             let _ = Command::new("systemctl")
                 .args(["--user", "status", "tokpulse.service", "--no-pager"])
                 .status();

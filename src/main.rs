@@ -16,7 +16,11 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Parser)]
-#[command(name = "tokpulse", version, about = "100% local AI coding agent throughput & bottleneck monitor")]
+#[command(
+    name = "tokpulse",
+    version,
+    about = "100% local AI coding agent throughput & bottleneck monitor"
+)]
 struct Cli {
     #[command(subcommand)]
     cmd: Commands,
