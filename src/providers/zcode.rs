@@ -1,10 +1,11 @@
-use super::{iso_ts, ProviderAdapter};
+use super::{file_modified_since, iso_ts, ProviderAdapter};
 use crate::model::{ProviderId, RequestRecord};
 use rayon::prelude::*;
 use serde_json::Value;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 use walkdir::WalkDir;
 
 pub struct ZCodeAdapter;
@@ -18,7 +19,7 @@ impl ProviderAdapter for ZCodeAdapter {
         Some(dirs::home_dir()?.join(".zcode").join("cli").join("rollout"))
     }
 
-    fn collect(&self) -> Vec<RequestRecord> {
+    fn collect_since(&self, min_mtime: Option<SystemTime>) -> Vec<RequestRecord> {
         let Some(root) = self.default_root() else { return vec![] };
         if !root.is_dir() {
             return vec![];
@@ -32,6 +33,7 @@ impl ProviderAdapter for ZCodeAdapter {
                         .to_str()
                         .map(|n| (n.starts_with("model-io-sess_") || n.starts_with("model-io-session_")) && n.ends_with(".jsonl"))
                         .unwrap_or(false)
+                    && file_modified_since(e.path(), min_mtime)
             })
             .map(|e| e.into_path())
             .collect();

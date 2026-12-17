@@ -39,6 +39,16 @@ impl ProviderId {
         }
     }
 
+    pub fn glyph(&self) -> &'static str {
+        match self {
+            Self::Claude => "✳",
+            Self::Gemini => "✦",
+            Self::Codex => "⬢",
+            Self::Kimi => "K",
+            Self::ZCode => "Z",
+        }
+    }
+
     pub fn accent(&self) -> &'static str {
         match self {
             Self::Claude => "#d97757",

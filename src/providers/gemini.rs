@@ -1,4 +1,4 @@
-use super::{iso_ts, ProviderAdapter};
+use super::{file_modified_since, iso_ts, ProviderAdapter};
 use crate::model::{ProviderId, RequestRecord};
 use rayon::prelude::*;
 use rusqlite::{Connection, OpenFlags};
@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 pub struct GeminiAdapter;
 
@@ -19,7 +20,7 @@ impl ProviderAdapter for GeminiAdapter {
         Some(dirs::home_dir()?.join(".gemini").join("antigravity"))
     }
 
-    fn collect(&self) -> Vec<RequestRecord> {
+    fn collect_since(&self, min_mtime: Option<SystemTime>) -> Vec<RequestRecord> {
         let Some(root) = self.default_root() else { return vec![] };
         let brain = root.join("brain");
         let convs = root.join("conversations");
@@ -35,7 +36,7 @@ impl ProviderAdapter for GeminiAdapter {
         cids.par_iter()
             .flat_map(|cid| {
                 let tp = brain.join(cid).join(".system_generated").join("logs").join("transcript.jsonl");
-                if !tp.is_file() {
+                if !tp.is_file() || !file_modified_since(&tp, min_mtime) {
                     return vec![];
                 }
                 let db_p = convs.join(format!("{cid}.db"));

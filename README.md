@@ -39,6 +39,16 @@ cargo build --release
 
 # Generate offline HTML dashboards + unified comparison & open in browser
 ./target/release/tokpulse report --open
+
+# Run the native system tray / menu bar daemon (macOS, Windows, Linux)
+./target/release/tokpulse tray
+
+# Live terminal monitor (or Waybar JSON for Linux Hyprland/Sway)
+./target/release/tokpulse watch
+./target/release/tokpulse watch --waybar --once
+
+# Install login autostart (macOS LaunchAgent / Linux systemd --user / Windows Startup)
+./target/release/tokpulse autostart install
 ```
 
 ## Privacy & Security Guarantees
@@ -48,7 +58,7 @@ cargo build --release
 
 ## Roadmap
 - [x] Phase 1: Rust core engine, 5 cross-platform provider adapters, 4-way diagnosis, offline HTML reports, CLI (`doctor`, `summary`, `report`)
-- [ ] Phase 2: Native cross-platform system tray (`tray-icon` + `muda`) + `tokpulse watch` live TUI + Waybar JSON
+- [x] Phase 2: Native cross-platform system tray (`tray-icon` + `muda` + `tao`), `tokpulse watch` live TUI + Waybar JSON, cross-platform `autostart` installer
 - [ ] Phase 3: Signed releases via GitHub Actions (Homebrew, `winget`, `.AppImage`, `.deb`, AUR)
 - [ ] Phase 4: Community adapters (Cursor, OpenCode, Cline, Windsurf, Aider)
 

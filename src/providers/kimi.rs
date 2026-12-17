@@ -1,4 +1,4 @@
-use super::ProviderAdapter;
+use super::{file_modified_since, ProviderAdapter};
 use crate::engine::IDLE_GAP_SEC;
 use crate::model::{ProviderId, RequestRecord};
 use rayon::prelude::*;
@@ -6,6 +6,7 @@ use serde_json::Value;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 use walkdir::WalkDir;
 
 pub struct KimiAdapter;
@@ -19,7 +20,7 @@ impl ProviderAdapter for KimiAdapter {
         Some(dirs::home_dir()?.join(".kimi-code").join("sessions"))
     }
 
-    fn collect(&self) -> Vec<RequestRecord> {
+    fn collect_since(&self, min_mtime: Option<SystemTime>) -> Vec<RequestRecord> {
         let Some(root) = self.default_root() else { return vec![] };
         if !root.is_dir() {
             return vec![];
@@ -27,7 +28,11 @@ impl ProviderAdapter for KimiAdapter {
         let files: Vec<PathBuf> = WalkDir::new(&root)
             .into_iter()
             .filter_map(|e| e.ok())
-            .filter(|e| e.file_type().is_file() && e.file_name() == "wire.jsonl")
+            .filter(|e| {
+                e.file_type().is_file()
+                    && e.file_name() == "wire.jsonl"
+                    && file_modified_since(e.path(), min_mtime)
+            })
             .map(|e| e.into_path())
             .collect();
 

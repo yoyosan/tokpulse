@@ -1,0 +1,281 @@
+use crate::engine::{diagnose_window, percentile, rolling_7d_baselines, slowest_tools, wall_effective};
+use crate::model::{Diagnosis, ProviderId, RequestRecord};
+use crate::providers::{collect_provider, collect_provider_recent};
+use chrono::{DateTime, Local, TimeZone};
+use rayon::prelude::*;
+use std::collections::HashMap;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub const ACTIVE_WINDOW_SECS: f64 = 300.0; // 5 minutes
+pub const BURN_WINDOW_SECS: f64 = 1800.0; // 30 minutes
+
+#[derive(Debug, Clone)]
+pub struct RecentRequestRow {
+    pub time_str: String,
+    pub model_short: String,
+    pub tps: Option<f64>,
+    pub output_tokens: u64,
+    pub ttft: Option<f64>,
+    pub tool_sec: f64,
+    pub harness_sec: f64,
+}
+
+#[derive(Debug, Clone)]
+pub struct ProviderLiveState {
+    pub id: ProviderId,
+    pub active: bool,
+    pub latest_end: f64,
+    pub last_tps: Option<f64>,
+    pub win5_tps: Option<f64>,
+    pub win5_eff: Option<f64>,
+    pub active_sessions: usize,
+    pub base_7d: Option<f64>,
+    pub ttft_med: Option<f64>,
+    pub prompt_tps_med: Option<f64>,
+    pub cache_hit_pct: Option<f64>,
+    pub latest_ctx_tokens: u64,
+    pub latest_ctx_limit: u64,
+    pub burn30_tokens: u64,
+    pub burn30_usd: f64,
+    pub slowest_tools: Vec<(String, f64)>,
+    pub last_reqs: Vec<RecentRequestRow>,
+    pub diagnosis: Option<Diagnosis>,
+}
+
+#[derive(Debug, Clone)]
+pub struct LiveSnapshot {
+    pub providers: Vec<ProviderLiveState>,
+    pub active_provider: Option<ProviderId>,
+    pub total_burn30_tokens: u64,
+    pub total_burn30_usd: f64,
+}
+
+impl LiveSnapshot {
+    pub fn active_state(&self) -> Option<&ProviderLiveState> {
+        let id = self.active_provider?;
+        self.providers.iter().find(|p| p.id == id)
+    }
+
+    pub fn bar_title(&self) -> String {
+        let Some(st) = self.active_state() else {
+            return "idle".to_string();
+        };
+        let speed = st
+            .last_tps
+            .or(st.win5_tps)
+            .map(|v| format!("{v:.0}"))
+            .unwrap_or_else(|| "–".to_string());
+        let eff = st
+            .win5_eff
+            .map(|v| format!("{v:.0}"))
+            .unwrap_or_else(|| "–".to_string());
+
+        let alert = st
+            .diagnosis
+            .as_ref()
+            .and_then(|d| match d.category {
+                "healthy" => None,
+                _ => Some(d.badge),
+            });
+
+        match alert {
+            Some(dot) => format!("{dot} {speed} · {eff}"),
+            None => format!("{speed} · {eff}"),
+        }
+    }
+
+    pub fn tooltip(&self) -> String {
+        let mut lines = Vec::new();
+        if let Some(st) = self.active_state() {
+            lines.push(format!(
+                "TokPulse — {} ({})",
+                st.id.display_name(),
+                self.bar_title()
+            ));
+            if let Some(diag) = &st.diagnosis {
+                lines.push(format!("{} {}", diag.badge, diag.headline));
+                lines.push(diag.detail.clone());
+            }
+        } else {
+            lines.push("TokPulse — Idle (no active coding agent in last 5m)".to_string());
+        }
+        lines.push(String::new());
+        for p in &self.providers {
+            let status = if p.active {
+                let s = p.last_tps.or(p.win5_tps).map(|v| format!("{v:.0}")).unwrap_or_else(|| "–".into());
+                let e = p.win5_eff.map(|v| format!("{v:.0}")).unwrap_or_else(|| "–".into());
+                format!("{s} · {e} eff")
+            } else if let Some(b) = p.base_7d {
+                format!("idle ({b:.0} 7d)")
+            } else {
+                "idle".to_string()
+            };
+            lines.push(format!("{} {}: {}", p.id.glyph(), p.id.display_name(), status));
+        }
+        lines.join("\n")
+    }
+}
+
+pub fn compute_all_baselines() -> HashMap<ProviderId, HashMap<String, f64>> {
+    ProviderId::ALL
+        .par_iter()
+        .map(|&id| {
+            let recs = collect_provider(id);
+            (id, rolling_7d_baselines(&recs))
+        })
+        .collect()
+}
+
+pub fn collect_live_snapshot(
+    baselines: &HashMap<ProviderId, HashMap<String, f64>>,
+) -> LiveSnapshot {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    let cut5 = now - ACTIVE_WINDOW_SECS;
+    let cut30 = now - BURN_WINDOW_SECS;
+
+    let mut providers: Vec<ProviderLiveState> = ProviderId::ALL
+        .par_iter()
+        .map(|&id| {
+            let mut recs = collect_provider_recent(id, BURN_WINDOW_SECS as u64 + 120);
+            recs.sort_by(|a, b| a.end.partial_cmp(&b.end).unwrap_or(std::cmp::Ordering::Equal));
+
+            let empty_base = HashMap::new();
+            let base_map = baselines.get(&id).unwrap_or(&empty_base);
+
+            let win5: Vec<&RequestRecord> = recs.iter().filter(|r| r.end >= cut5).collect();
+            let win30: Vec<&RequestRecord> = recs.iter().filter(|r| r.end >= cut30).collect();
+
+            let latest_end = recs.last().map(|r| r.end).unwrap_or(0.0);
+            let active = !win5.is_empty();
+
+            let last_tps = win5.iter().rev().find_map(|r| r.tps());
+            let clean5: Vec<&RequestRecord> =
+                win5.iter().copied().filter(|r| r.is_clean_speed()).collect();
+            let win5_tps = if !clean5.is_empty() {
+                let tok: u64 = clean5.iter().map(|r| r.output_tokens).sum();
+                let sec: f64 = clean5.iter().map(|r| r.dur()).sum();
+                if sec > 0.0 { Some(tok as f64 / sec) } else { None }
+            } else {
+                None
+            };
+
+            let (win5_eff, active_sessions) = wall_effective(&win5);
+            let ttfts: Vec<f64> = win5.iter().filter_map(|r| r.ttft()).collect();
+            let ttft_med = percentile(&ttfts, 0.5);
+            let ptps: Vec<f64> = win5
+                .iter()
+                .filter_map(|r| r.prompt_tps().or_else(|| r.prompt_rate()))
+                .collect();
+            let prompt_tps_med = percentile(&ptps, 0.5);
+
+            let prompt_tot: u64 = win5.iter().map(|r| r.prompt_tokens()).sum();
+            let cache_tot: u64 = win5.iter().map(|r| r.cache_read_tokens).sum();
+            let cache_hit_pct = if prompt_tot >= 100 {
+                Some(cache_tot as f64 / prompt_tot as f64 * 100.0)
+            } else {
+                None
+            };
+
+            let (latest_ctx_tokens, latest_ctx_limit) = if let Some(last) = recs.last() {
+                (last.prompt_tokens(), id.context_window(&last.model))
+            } else {
+                (0, id.context_window(""))
+            };
+
+            let burn30_tokens: u64 = win30
+                .iter()
+                .map(|r| r.output_tokens + r.input_tokens + r.cache_write_tokens + r.cache_read_tokens)
+                .sum();
+            let burn30_usd: f64 = win30.iter().map(|r| r.cost_usd()).sum();
+
+            let slowest = slowest_tools(&win5).into_iter().take(4).collect();
+            let diagnosis = diagnose_window(id, &win5, base_map);
+
+            let last_reqs: Vec<RecentRequestRow> = recs
+                .iter()
+                .rev()
+                .take(5)
+                .map(|r| {
+                    let dt: DateTime<Local> = Local
+                        .timestamp_opt(r.end as i64, 0)
+                        .single()
+                        .unwrap_or_else(Local::now);
+                    RecentRequestRow {
+                        time_str: dt.format("%H:%M:%S").to_string(),
+                        model_short: id.short_model(&r.model),
+                        tps: r.tps(),
+                        output_tokens: r.output_tokens,
+                        ttft: r.ttft(),
+                        tool_sec: r.tool_exec_sec,
+                        harness_sec: r.harness_sec,
+                    }
+                })
+                .collect();
+
+            ProviderLiveState {
+                id,
+                active,
+                latest_end,
+                last_tps,
+                win5_tps,
+                win5_eff,
+                active_sessions,
+                base_7d: base_map.get("__default__").copied(),
+                ttft_med,
+                prompt_tps_med,
+                cache_hit_pct,
+                latest_ctx_tokens,
+                latest_ctx_limit,
+                burn30_tokens,
+                burn30_usd,
+                slowest_tools: slowest,
+                last_reqs,
+                diagnosis,
+            }
+        })
+        .collect();
+
+    // Keep deterministic order (ProviderId::ALL)
+    providers.sort_by_key(|p| match p.id {
+        ProviderId::Claude => 0,
+        ProviderId::Gemini => 1,
+        ProviderId::Codex => 2,
+        ProviderId::Kimi => 3,
+        ProviderId::ZCode => 4,
+    });
+
+    let active_provider = providers
+        .iter()
+        .filter(|p| p.active)
+        .max_by(|a, b| {
+            a.latest_end
+                .partial_cmp(&b.latest_end)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .map(|p| p.id);
+
+    let total_burn30_tokens = providers.iter().map(|p| p.burn30_tokens).sum();
+    let total_burn30_usd = providers.iter().map(|p| p.burn30_usd).sum();
+
+    LiveSnapshot {
+        providers,
+        active_provider,
+        total_burn30_tokens,
+        total_burn30_usd,
+    }
+}
+
+pub fn fmt_tokens(n: u64) -> String {
+    if n >= 1_000_000_000 {
+        format!("{:.2}B", n as f64 / 1e9)
+    } else if n >= 1_000_000 {
+        format!("{:.1}M", n as f64 / 1e6)
+    } else if n >= 1_000 {
+        format!("{:.1}k", n as f64 / 1e3)
+    } else {
+        format!("{n}")
+    }
+}

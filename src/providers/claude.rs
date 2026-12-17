@@ -1,4 +1,4 @@
-use super::{iso_ts, ProviderAdapter};
+use super::{file_modified_since, iso_ts, ProviderAdapter};
 use crate::engine::IDLE_GAP_SEC;
 use crate::model::{ProviderId, RequestRecord};
 use rayon::prelude::*;
@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 use walkdir::WalkDir;
 
 pub struct ClaudeAdapter;
@@ -20,7 +21,7 @@ impl ProviderAdapter for ClaudeAdapter {
         Some(dirs::home_dir()?.join(".claude").join("projects"))
     }
 
-    fn collect(&self) -> Vec<RequestRecord> {
+    fn collect_since(&self, min_mtime: Option<SystemTime>) -> Vec<RequestRecord> {
         let Some(root) = self.default_root() else { return vec![] };
         if !root.is_dir() {
             return vec![];
@@ -28,7 +29,11 @@ impl ProviderAdapter for ClaudeAdapter {
         let files: Vec<PathBuf> = WalkDir::new(&root)
             .into_iter()
             .filter_map(|e| e.ok())
-            .filter(|e| e.file_type().is_file() && e.path().extension().and_then(|s| s.to_str()) == Some("jsonl"))
+            .filter(|e| {
+                e.file_type().is_file()
+                    && e.path().extension().and_then(|s| s.to_str()) == Some("jsonl")
+                    && file_modified_since(e.path(), min_mtime)
+            })
             .map(|e| e.into_path())
             .collect();
 
