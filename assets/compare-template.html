@@ -33,6 +33,13 @@ table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nu
 th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 th:first-child, td:first-child { text-align: left; }
 th { color: var(--muted); font-weight: 500; }
+th.sortable { cursor: pointer; user-select: none; transition: color 120ms ease; }
+th.sortable:hover, th.sortable:focus-visible { color: var(--ink); outline: none; }
+th.sortable::after { content: ' ⇅'; opacity: .28; font-size: 10px; }
+th.sortable[aria-sort="descending"] { color: var(--ink); }
+th.sortable[aria-sort="descending"]::after { content: ' ▼'; opacity: .85; }
+th.sortable[aria-sort="ascending"] { color: var(--ink); }
+th.sortable[aria-sort="ascending"]::after { content: ' ▲'; opacity: .85; }
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
 .scroll { overflow-x: auto; }
 .rnav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 18px; padding: 8px 10px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
@@ -132,18 +139,75 @@ document.getElementById('rnav').innerHTML =
   `<a href="compare.html" class="active">⚡ All Providers</a>`
   + P.map(p => `<a href="${esc(p.meta.provider)}.html"><span class="ndot" style="background:${esc(p.meta.accent||'#888')}"></span>${esc(p.meta.name)}</a>`).join('');
 
-document.getElementById('t_prov').innerHTML =
-  `<thead><tr><th>Provider</th><th>Reqs</th><th>Med tok/s</th><th>7d Base</th><th>Long ≥500</th><th>Pure Decode</th><th>Effective</th><th>Visible ch/s</th><th>Prompt Read</th><th>TTFT</th><th>Cache Hit</th><th>Model %</th><th>Total Tokens</th><th>API Cost</th></tr></thead><tbody>`
+function makeSortable(table, defaultCol = -1, defaultDir = 'desc') {
+  const ths = [...table.querySelectorAll('thead th')];
+  const tbody = table.querySelector('tbody');
+  if (!tbody) return;
+  let curCol = defaultCol, curDir = defaultDir;
+
+  const applySort = (col, dir) => {
+    curCol = col; curDir = dir;
+    ths.forEach((th, i) => {
+      th.setAttribute('aria-sort', i === col ? (dir === 'asc' ? 'ascending' : 'descending') : 'none');
+    });
+    const rows = [...tbody.querySelectorAll('tr')];
+    const isText = ths[col].dataset.type === 'text';
+    rows.sort((a, b) => {
+      const ca = a.children[col], cb = b.children[col];
+      const va = ca?.dataset.v ?? '', vb = cb?.dataset.v ?? '';
+      if (va === '' && vb === '') return 0;
+      if (va === '') return 1;
+      if (vb === '') return -1;
+      const cmp = isText
+        ? va.localeCompare(vb, undefined, { numeric: true, sensitivity: 'base' })
+        : (Number(va) - Number(vb));
+      return dir === 'asc' ? cmp : -cmp;
+    });
+    rows.forEach(r => tbody.appendChild(r));
+  };
+
+  ths.forEach((th, i) => {
+    th.classList.add('sortable');
+    th.tabIndex = 0;
+    th.setAttribute('aria-sort', i === defaultCol ? (defaultDir === 'asc' ? 'ascending' : 'descending') : 'none');
+    const toggle = () => {
+      const isText = th.dataset.type === 'text';
+      const nextDir = curCol === i ? (curDir === 'asc' ? 'desc' : 'asc') : (isText ? 'asc' : 'desc');
+      applySort(i, nextDir);
+    };
+    th.addEventListener('click', toggle);
+    th.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+  });
+}
+
+const tdNum = (v, html) => `<td data-v="${v == null ? '' : v}">${html}</td>`;
+const tdTxt = (v, html) => `<td data-v="${esc(v)}">${html}</td>`;
+
+const tProv = document.getElementById('t_prov');
+tProv.innerHTML =
+  `<thead><tr><th data-type="text">Provider</th><th>Reqs</th><th>Med tok/s</th><th>7d Base</th><th>Long ≥500</th><th>Pure Decode</th><th>Effective</th><th>Visible ch/s</th><th>Prompt Read</th><th>TTFT</th><th>Cache Hit</th><th>Model %</th><th>Total Tokens</th><th>API Cost</th></tr></thead><tbody>`
   + P.map(p => {
     const t = p.totals, m = p.meta;
+    const pReadVal = t.prompt_tps_med ?? t.prompt_rate_med;
     const pRead = t.prompt_tps_med != null ? `${big(t.prompt_tps_med)}/s` : (t.prompt_rate_med != null ? `≥${big(t.prompt_rate_med)}/s` : '–');
-    return `<tr><td><a class="plink" href="${esc(m.provider)}.html"><span class="dot" style="background:${esc(m.accent||'#888')}"></span>${esc(m.name)}</a></td>`
-      + `<td>${fmt(t.n)}</td><td><b>${fmt(t.med,1)}</b></td><td>${fmt(t.med_7d,1)}</td><td>${fmt(t.med_long,1)}</td>`
-      + `<td>${t.decode_med != null ? fmt(t.decode_med,1) : '–'}</td>`
-      + `<td>${fmt(t.eff,1)}</td><td>${t.vis_cps != null ? fmt(t.vis_cps,0) : '–'}</td><td>${pRead}</td><td>${t.ttft_med != null ? fmt(t.ttft_med,2)+'s' : '–'}</td>`
-      + `<td>${fmt(t.cache_hit*100,1)}%</td><td>${fmt(t.model_share*100,0)}%</td>`
-      + `<td>${big(t.tok_total)}</td><td>$${fmt(t.cost,2)}</td></tr>`;
+    return `<tr>`
+      + tdTxt(m.name, `<a class="plink" href="${esc(m.provider)}.html"><span class="dot" style="background:${esc(m.accent||'#888')}"></span>${esc(m.name)}</a>`)
+      + tdNum(t.n, fmt(t.n))
+      + tdNum(t.med, `<b>${fmt(t.med,1)}</b>`)
+      + tdNum(t.med_7d, fmt(t.med_7d,1))
+      + tdNum(t.med_long, fmt(t.med_long,1))
+      + tdNum(t.decode_med, t.decode_med != null ? fmt(t.decode_med,1) : '–')
+      + tdNum(t.eff, fmt(t.eff,1))
+      + tdNum(t.vis_cps, t.vis_cps != null ? fmt(t.vis_cps,0) : '–')
+      + tdNum(pReadVal, pRead)
+      + tdNum(t.ttft_med, t.ttft_med != null ? fmt(t.ttft_med,2)+'s' : '–')
+      + tdNum(t.cache_hit, fmt(t.cache_hit*100,1)+'%')
+      + tdNum(t.model_share, fmt(t.model_share*100,0)+'%')
+      + tdNum(t.tok_total, big(t.tok_total))
+      + tdNum(t.cost, '$'+fmt(t.cost,2))
+      + `</tr>`;
   }).join('') + '</tbody>';
+makeSortable(tProv);
 
 mountChart('c_speed', t => ({
   tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
@@ -273,16 +337,26 @@ mountChart('c_daily', t => ({
 
 const modelRows = P.flatMap(p => (p.by_model||[]).map(r => ({ prov: p.meta.name, accent: p.meta.accent, ...r })))
   .sort((a, b) => (b.n || 0) - (a.n || 0));
-document.getElementById('t_models').innerHTML =
-  `<thead><tr><th>Provider</th><th>Model</th><th>Reqs</th><th>Med tok/s</th><th>7d Base</th><th>p90</th><th>Effective</th><th>Visible ch/s</th><th>Prompt Read</th><th>TTFT</th><th>Output</th><th>Cost</th></tr></thead><tbody>`
+const tModels = document.getElementById('t_models');
+tModels.innerHTML =
+  `<thead><tr><th data-type="text">Provider</th><th data-type="text">Model</th><th>Reqs</th><th>Med tok/s</th><th>7d Base</th><th>p90</th><th>Effective</th><th>Visible ch/s</th><th>Prompt Read</th><th>TTFT</th><th>Output</th><th>Cost</th></tr></thead><tbody>`
   + modelRows.slice(0, 25).map(r =>
-    `<tr><td><span class="dot" style="background:${esc(r.accent||'#888')}"></span>${esc(r.prov)}</td>`
-    + `<td>${esc(r.k)}</td><td>${fmt(r.n)}</td><td><b>${fmt(r.med,1)}</b></td><td>${fmt(r.med_7d,1)}</td>`
-    + `<td>${fmt(r.p90,1)}</td><td>${fmt(r.eff,1)}</td><td>${r.vis_cps != null ? fmt(r.vis_cps,0) : '–'}</td>`
-    + `<td>${r.prompt_tps != null ? big(r.prompt_tps)+'/s' : '–'}</td>`
-    + `<td>${r.ttft != null ? fmt(r.ttft,2)+'s' : '–'}</td>`
-    + `<td>${big(r.out)}</td><td>$${fmt(r.cost,2)}</td></tr>`
+    `<tr>`
+    + tdTxt(r.prov, `<span class="dot" style="background:${esc(r.accent||'#888')}"></span>${esc(r.prov)}`)
+    + tdTxt(r.k, esc(r.k))
+    + tdNum(r.n, fmt(r.n))
+    + tdNum(r.med, `<b>${fmt(r.med,1)}</b>`)
+    + tdNum(r.med_7d, fmt(r.med_7d,1))
+    + tdNum(r.p90, fmt(r.p90,1))
+    + tdNum(r.eff, fmt(r.eff,1))
+    + tdNum(r.vis_cps, r.vis_cps != null ? fmt(r.vis_cps,0) : '–')
+    + tdNum(r.prompt_tps, r.prompt_tps != null ? big(r.prompt_tps)+'/s' : '–')
+    + tdNum(r.ttft, r.ttft != null ? fmt(r.ttft,2)+'s' : '–')
+    + tdNum(r.out, big(r.out))
+    + tdNum(r.cost, '$'+fmt(r.cost,2))
+    + `</tr>`
   ).join('') + '</tbody>';
+makeSortable(tModels, 2, 'desc');
 </script>
 </body>
 </html>

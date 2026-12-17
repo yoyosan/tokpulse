@@ -50,6 +50,13 @@ table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nu
 th, td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 th:first-child, td:first-child { text-align: left; white-space: normal; }
 th { color: var(--muted); font-weight: 500; }
+th.sortable { cursor: pointer; user-select: none; transition: color 120ms ease; }
+th.sortable:hover, th.sortable:focus-visible { color: var(--ink); outline: none; }
+th.sortable::after { content: ' ⇅'; opacity: .28; font-size: 10px; }
+th.sortable[aria-sort="descending"] { color: var(--ink); }
+th.sortable[aria-sort="descending"]::after { content: ' ▼'; opacity: .85; }
+th.sortable[aria-sort="ascending"] { color: var(--ink); }
+th.sortable[aria-sort="ascending"]::after { content: ' ▲'; opacity: .85; }
 .scroll { overflow-x: auto; }
 .rnav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 18px; padding: 8px 10px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
 .rnav a { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 7px; font-size: 12.5px; font-weight: 500; text-decoration: none; color: var(--muted); transition: background 120ms ease, color 120ms ease; }
@@ -605,20 +612,71 @@ mountChart('heat', t => ({
   }],
 }));
 
+function makeSortable(table, defaultCol = -1, defaultDir = 'desc') {
+  const ths = [...table.querySelectorAll('thead th')];
+  const tbody = table.querySelector('tbody');
+  if (!tbody) return;
+  let curCol = defaultCol, curDir = defaultDir;
+
+  const applySort = (col, dir) => {
+    curCol = col; curDir = dir;
+    ths.forEach((th, i) => {
+      th.setAttribute('aria-sort', i === col ? (dir === 'asc' ? 'ascending' : 'descending') : 'none');
+    });
+    const rows = [...tbody.querySelectorAll('tr')];
+    const isText = ths[col].dataset.type === 'text';
+    rows.sort((a, b) => {
+      const ca = a.children[col], cb = b.children[col];
+      const va = ca?.dataset.v ?? '', vb = cb?.dataset.v ?? '';
+      if (va === '' && vb === '') return 0;
+      if (va === '') return 1;
+      if (vb === '') return -1;
+      const cmp = isText
+        ? va.localeCompare(vb, undefined, { numeric: true, sensitivity: 'base' })
+        : (Number(va) - Number(vb));
+      return dir === 'asc' ? cmp : -cmp;
+    });
+    rows.forEach(r => tbody.appendChild(r));
+  };
+
+  ths.forEach((th, i) => {
+    th.classList.add('sortable');
+    th.tabIndex = 0;
+    th.setAttribute('aria-sort', i === defaultCol ? (defaultDir === 'asc' ? 'ascending' : 'descending') : 'none');
+    const toggle = () => {
+      const isText = th.dataset.type === 'text';
+      const nextDir = curCol === i ? (curDir === 'asc' ? 'desc' : 'asc') : (isText ? 'asc' : 'desc');
+      applySort(i, nextDir);
+    };
+    th.addEventListener('click', toggle);
+    th.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+  });
+}
+
+const tdNum = (v, html) => `<td data-v="${v == null ? '' : v}">${html}</td>`;
+const tdTxt = (v, html) => `<td data-v="${esc(v)}">${html}</td>`;
+
 function renderTable(el, rows, firstLabel) {
   const showPrompt = rows.some(r => r.prompt_tps != null);
   const showDecode = rows.some(r => r.decode != null);
-  el.innerHTML = `<thead><tr><th>${esc(firstLabel)}</th><th>reqs</th><th>med tok/s</th>`
+  el.innerHTML = `<thead><tr><th data-type="text">${esc(firstLabel)}</th><th>reqs</th><th>med tok/s</th>`
     + (showDecode ? '<th>decode</th>' : '')
     + `<th>p90</th><th>eff</th>`
     + (showPrompt ? '<th>prompt tok/s</th><th>TTFT</th>' : '')
     + `<th>output</th><th>cost</th></tr></thead><tbody>`
-    + rows.map(r => `<tr><td>${esc(r.k)}</td><td>${fmt(r.n)}</td><td>${fmt(r.med,1)}</td>`
-      + (showDecode ? `<td>${fmt(r.decode,1)}</td>` : '')
-      + `<td>${fmt(r.p90,1)}</td><td>${fmt(r.eff,1)}</td>`
-      + (showPrompt ? `<td>${r.prompt_tps != null ? big(r.prompt_tps)+'/s' : '–'}</td><td>${r.ttft != null ? fmt(r.ttft,2)+'s' : '–'}</td>` : '')
-      + `<td>${big(r.out)}</td><td>$${fmt(r.cost,2)}</td></tr>`).join('')
+    + rows.map(r => `<tr>`
+      + tdTxt(r.k, esc(r.k))
+      + tdNum(r.n, fmt(r.n))
+      + tdNum(r.med, fmt(r.med,1))
+      + (showDecode ? tdNum(r.decode, fmt(r.decode,1)) : '')
+      + tdNum(r.p90, fmt(r.p90,1))
+      + tdNum(r.eff, fmt(r.eff,1))
+      + (showPrompt ? tdNum(r.prompt_tps, r.prompt_tps != null ? big(r.prompt_tps)+'/s' : '–') + tdNum(r.ttft, r.ttft != null ? fmt(r.ttft,2)+'s' : '–') : '')
+      + tdNum(r.out, big(r.out))
+      + tdNum(r.cost, '$'+fmt(r.cost,2))
+      + `</tr>`).join('')
     + '</tbody>';
+  makeSortable(el, 1, 'desc');
 }
 renderTable(document.getElementById('t_model'), D.by_model, 'Model');
 
