@@ -13,7 +13,7 @@
 
 ## Offline HTML Dashboards & Reporting
 
-Run `tokpulse report --open` (or press **`⌘C`** / **`Ctrl+C`** in the tray menu) to generate self-contained, strictly offline HTML dashboards (**Apache ECharts 6** bundled, interactive zoom/crosshairs/PNG export, click-to-sort tables, `default-src 'none'` CSP) for **every provider** plus a **unified all-providers comparison** with a 1-click top switcher bar:
+Run `tokpulse report --open` (or press **`⌘C`** / **`Ctrl+C`** in the tray menu) to generate self-contained, strictly offline HTML dashboards (**Apache ECharts 6** bundled, interactive zoom/crosshairs/PNG export, click-to-sort tables with plain-English column tooltips, `default-src 'none'` CSP) for **every provider** plus a **unified all-providers comparison** with a 1-click top switcher bar:
 
 ### All-Providers Comparison (`compare.html`)
 Side-by-side output TPS, rolling 7-day baselines, long-reply (`≥500 tok`) speed, pure decode speed, effective wall-clock speed, apples-to-apples **visible `chars/s`**, prompt-read tok/s, TTFT, KV-cache hit rate, model time share, and API-equivalent cost:
@@ -97,9 +97,9 @@ tokpulse watch --waybar --once
 - **Native System Tray / Menu Bar (`tokpulse tray`)**
   - Dynamic **colorful or monochrome** Retina brand icons with a **bottom-right health status dot** in both the menu bar and dropdown.
   - **Multi-model side-by-side** display when 2+ agents run concurrently (top 2 icons & speeds + `+N` overflow so it never hides behind a MacBook notch).
-  - Rock-solid open menus — background updates defer automatically while you browse the dropdown or submenus.
-  - Built-in **Settings UI (`⌘,` / `Ctrl+,`)** over a loopback-only `127.0.0.1` session token: **System / Light / Dark** theme, **Colorful / Monochrome** icons, **Health Badge**, **Menu Bar Format**, **Multi-Model Bar**, **5-Hour Rolling Block**, **Smart OS Notifications**, **SQLite Warehouse (Export CSV / Vacuum)**, and **Custom Pricing (`pricing.toml`)**.
-- **4-Way Bottleneck Diagnosis** — compares live speed against **each model's rolling 7-day baseline**:
+  - **Rock-solid open menus** — background updates defer automatically while you browse the dropdown or submenus.
+  - **Built-in Settings UI (`⌘,` / `Ctrl+,`)** over a loopback-only `127.0.0.1` CSPRNG session token: **Tracked Providers** toggles (defaults to **Claude Code, Gemini, and Codex / ChatGPT**; toggle any of the 7 providers on/off live), **System / Light / Dark** theme, **Colorful / Monochrome** icons, **Health Badge**, **Menu Bar Format**, **Multi-Model Bar**, **5-Hour Rolling Block**, **Smart OS Notifications**, **SQLite Warehouse (Export CSV / Vacuum)**, and **Custom Pricing (`pricing.toml`)**.
+- **4-Way Bottleneck Diagnosis** — compares each model's live median speed against **that exact model's rolling 7-day baseline** (never mixing models):
   - `🔴 Model slow` — output TPS dropped >35% below that model's 7-day baseline
   - `🟠 Cache-miss prefill / Provider queue / Compaction soon` — high TTFT with low KV-cache hit, server queue lag, or ≥80% context fill
   - `🟡 Tools / harness bound` — ≥35% of active time spent in local tools or harness hooks, naming the exact slowest tool (`Bash`, `run_command`, `mcp__*`, etc.)
@@ -160,7 +160,7 @@ When a coding session feels slow, TokPulse splits your time into three buckets:
 | `⌘,` / `Ctrl+,` | Open live Settings UI |
 | `⌘Q` / `Ctrl+Q` | Quit TokPulse |
 
-- **Preferences:** `~/.tokpulse/config.json` (`0600` permissions) — `theme` (`system`/`light`/`dark`), `colorful_icons`, `show_health_badge`, `multi_model_bar`, `show_5h_block`, `bar_format` (`clean_tps`/`out_prompt`/`out_eff`), `notify_model_slow`, `notify_compaction`, `notify_cache_bust`, `poll_secs`.
+- **Preferences:** `~/.tokpulse/config.json` (`0600` permissions) — `enabled_providers` (defaults to `["claude", "gemini", "codex"]`), `theme` (`system`/`light`/`dark`), `colorful_icons`, `show_health_badge`, `multi_model_bar`, `show_5h_block`, `bar_format` (`clean_tps`/`out_prompt`/`out_eff`), `notify_model_slow`, `notify_compaction`, `notify_cache_bust`, `poll_secs`.
 - **Custom Pricing:** `~/.tokpulse/pricing.toml` (`0600` permissions) — override any model's rates or add `$0` local Ollama / vLLM models:
   ```toml
   # "model-pattern" = [input_per_1m, output_per_1m, cache_write_per_1m, cache_read_per_1m]
@@ -174,8 +174,8 @@ When a coding session feels slow, TokPulse splits your time into three buckets:
 
 - **Zero network access:** Strictly offline — no telemetry, no update pings, no external CDN calls.
 - **Read-only log access:** Agent SQLite databases are opened with `SQLITE_OPEN_READ_ONLY`; provider logs are never modified.
-- **Metadata only:** Reports and `history.db` store only numeric timestamps, token counts, model IDs, tool names, and sanitized project basenames — never prompt contents, code snippets, or credentials.
-- **Audited supply chain:** CI enforces `rustfmt`, strict `clippy -D warnings`, `cargo-deny` (RustSec advisories + license compliance), and multi-OS builds on every commit. See [SECURITY.md](SECURITY.md).
+- **Metadata only & hardened local storage:** `~/.tokpulse/` is `0700` and config, `history.db`, reports, and RFC 4180 formula-safe CSV exports are `0600`, storing only numeric timestamps, token counts, model IDs, tool names, and sanitized project basenames — never prompt contents, code snippets, or credentials.
+- **Audited supply chain:** CI enforces `rustfmt`, strict `clippy -D warnings`, `cargo-deny` (RustSec advisories + license compliance), 34 unit & integration tests, and 3-OS builds on every commit. See [SECURITY.md](SECURITY.md).
 
 ---
 
