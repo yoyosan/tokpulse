@@ -152,7 +152,7 @@ When a coding session feels slow, TokPulse splits your time into three buckets:
 - **Harness:** Time the coding app itself (Claude Code, Antigravity, Codex, etc.) spent gluing things together (hooks, summarizing context, building prompts).
 
 ### 4. Memory Limits & Rate-Limit Windows
-- **Context Window (`ctx 140k / 200k`):** The AI's maximum conversation memory. Above ~80% full, the app has to pause and summarize (*"compact"*) older messages — TokPulse warns you ahead of time.
+- **Context Window (`ctx 140k / 200k`):** The AI's maximum conversation memory. Shown quietly inside each provider's submenu so you can see how large the current prompt context has grown.
 - **5-Hour Rolling Block (`5h block`):** Many AI subscriptions measure usage in rolling 5-hour windows. TokPulse shows your usage in the current window, how much money KV-caching saved you, and when it resets.
 - **API Cost (API-Equivalent):** What your usage would cost at public pay-as-you-go API list prices (useful even on flat-rate subscriptions to see real value and cache savings).
 
