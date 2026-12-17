@@ -9,6 +9,47 @@
 
 ---
 
+## TokPulse for Dummies (What Do All These Numbers Mean?)
+
+New to AI metrics? No jargon required — here is every number in plain English:
+
+### 1. The Basics: Typing Speed
+- **Token:** A small chunk of text (~¾ of an English word, or ~3–4 characters of code). AI models read and write in tokens.
+- **`tok/s` or `t/s` (Output Speed):** How fast the AI types its reply. Higher = faster.
+  - **Med tok/s (Median):** The typical middle speed (ignores weird 1-second outliers).
+  - **7d Base (7-Day Baseline):** How fast *that exact model* normally ran over the last 7 days. If today is way below this, the AI provider is likely overloaded or throttling.
+  - **Long ≥500:** Speed on longer answers (500+ tokens). Short replies look slower because waiting time before typing starts dominates.
+  - **Pure Decode:** True typing speed *after* the AI finishes reading your prompt (strips out the initial wait).
+  - **Effective (`eff`):** Your *real-world* speed including the time your computer spends running local tools (terminal commands, tests, file edits) between AI replies. If Output is `120 t/s` but Effective is `45 t/s`, the AI is fast — your local tools are the bottleneck!
+  - **Visible `ch/s` (Characters/sec):** Readable characters shown on screen per second. Different AIs pack different characters per token (and some hide "thinking" tokens), so `ch/s` is the fairest apples-to-apples speed comparison across providers.
+
+### 2. Reading Your Prompt (Before Typing Starts)
+Before an AI can write a single word, it has to read your prompt, chat history, and open files:
+- **TTFT (Time To First Token):** Seconds you stare at a spinner before the first word appears. Lower = snappier.
+- **Prompt Read (`k/s`):** Thousands of prompt tokens per second the AI read before replying.
+- **Fresh Prefill:** Speed of reading brand-new, uncached text (slower than reading from cache).
+- **KV-Cache Hit % & Cache Saved (`$`):** Think of KV-cache as the AI's short-term memory. When 95% of your chat is cached, the AI skips re-reading it — making replies **much faster** and **~90% cheaper**. If cache hit suddenly drops below 50% (*"cache bust"*), replies get noticeably slower and pricier.
+
+### 3. Model vs. Tools vs. Harness (`Model %`)
+When a coding session feels slow, TokPulse splits your time into three buckets:
+- **Model:** Time waiting on the AI server to think and generate text.
+- **Tools:** Time your own machine spent running commands (`Bash`, tests, linters, MCP servers).
+- **Harness:** Time the coding app itself (Claude Code, Antigravity, Codex, etc.) spent gluing things together (hooks, summarizing context, building prompts).
+
+### 4. Memory Limits & Rate-Limit Windows
+- **Context Window (`ctx 140k / 200k`):** The AI's maximum conversation memory. Above ~80% full, the app has to pause and summarize (*"compact"*) older messages — TokPulse warns you ahead of time.
+- **5-Hour Rolling Block (`5h block`):** Many AI subscriptions measure usage in rolling 5-hour windows. TokPulse shows your usage in the current window, how much money KV-caching saved you, and when it resets.
+- **API Cost (API-Equivalent):** What your usage would cost at public pay-as-you-go API list prices (useful even on flat-rate subscriptions to see real value and cache savings).
+
+### 5. Traffic-Light Health Dots
+- `🟢` **Healthy** — Model, prompt reading, and tools are all running normally.
+- `🟡` **Tools / harness bound** — The AI is fast; your local commands or harness hooks are taking most of the time.
+- `🟠` **Slow start or Context almost full** — High TTFT (server queue or cache miss) or context ≥80% full.
+- `🔴` **Model slow** — The AI is >35% slower than its own 7-day average.
+- `🟣` **Thinking-heavy** — Over half the AI's tokens are hidden internal reasoning rather than visible output.
+
+---
+
 ## Offline HTML Dashboards & Reporting
 
 Run `tokpulse report --open` (or press **`⌘C`** in the menu bar) to generate self-contained, strictly offline HTML dashboards (Chart.js bundled, `default-src 'none'` CSP) for **every provider** plus a **unified all-providers comparison**:
