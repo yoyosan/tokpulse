@@ -1,11 +1,9 @@
-use super::{file_modified_since, iso_ts, ProviderAdapter};
+use super::{file_modified_since, iso_ts, read_lossy_lines, ProviderAdapter};
 use crate::model::{ProviderId, RequestRecord};
 use rayon::prelude::*;
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -48,7 +46,7 @@ impl ProviderAdapter for GeminiAdapter {
                     return vec![];
                 }
                 let db_p = convs.join(format!("{cid}.db"));
-                parse_conversation(cid, &tp, &db_p)
+                super::cached_parse_file(&tp, |fp| parse_conversation(cid, fp, &db_p))
             })
             .collect()
     }
@@ -91,27 +89,39 @@ fn parse_pb_timestamps(blob: &[u8]) -> HashMap<u32, f64> {
                 let Some(ln64) = read_varint(blob, &mut i) else {
                     break;
                 };
-                let ln = ln64 as usize;
-                if i + ln > blob.len() {
+                let Ok(ln) = usize::try_from(ln64) else {
+                    break;
+                };
+                let Some(end) = i.checked_add(ln) else {
+                    break;
+                };
+                if end > blob.len() {
                     break;
                 }
-                if (5..=16).contains(&ln) && blob[i] == 0x08 {
-                    let mut sp = i + 1;
-                    if let Some(sec) = read_varint(blob, &mut sp) {
+                let sub = &blob[i..end];
+                if (5..=16).contains(&ln) && sub.first() == Some(&0x08) {
+                    let mut sp = 1usize;
+                    if let Some(sec) = read_varint(sub, &mut sp) {
                         if (1_700_000_000..=1_950_000_000).contains(&sec) {
                             let mut nanos = 0u64;
-                            if sp < i + ln && blob[sp] == 0x10 {
+                            if sp < sub.len() && sub[sp] == 0x10 {
                                 sp += 1;
-                                nanos = read_varint(blob, &mut sp).unwrap_or(0);
+                                nanos = read_varint(sub, &mut sp).unwrap_or(0);
                             }
                             out.insert(fn_num, sec as f64 + nanos as f64 / 1e9);
                         }
                     }
                 }
-                i += ln;
+                i = end;
             }
-            1 => i += 8,
-            5 => i += 4,
+            1 => {
+                let Some(next) = i.checked_add(8) else { break };
+                i = next;
+            }
+            5 => {
+                let Some(next) = i.checked_add(4) else { break };
+                i = next;
+            }
             _ => break,
         }
     }
@@ -155,18 +165,14 @@ fn load_db_timings(db_path: &Path) -> HashMap<i64, (f64, Option<f64>, f64)> {
 
 fn parse_conversation(cid: &str, tpath: &Path, db_path: &Path) -> Vec<RequestRecord> {
     let timings = load_db_timings(db_path);
-    let Ok(f) = File::open(tpath) else {
-        return vec![];
-    };
-    let entries: Vec<Value> = BufReader::new(f)
-        .lines()
-        .map_while(Result::ok)
+    let entries: Vec<Value> = read_lossy_lines(tpath)
+        .into_iter()
         .filter_map(|l| serde_json::from_str::<Value>(&l).ok())
         .collect();
 
     let mut out = Vec::new();
     let mut prev_tools: Vec<String> = Vec::new();
-    let sid: String = cid.chars().take(8).collect();
+    let sid = cid.to_string();
 
     for (i, d) in entries.iter().enumerate() {
         if d.get("type").and_then(|v| v.as_str()) != Some("PLANNER_RESPONSE") {
@@ -212,14 +218,19 @@ fn parse_conversation(cid: &str, tpath: &Path, db_path: &Path) -> Vec<RequestRec
         let think_chars = d
             .get("thinking")
             .and_then(|v| v.as_str())
-            .map(|s| s.len() as u64)
+            .map(|s| s.chars().count() as u64)
             .unwrap_or(0);
         let text_chars = d
             .get("response")
             .or_else(|| d.get("content"))
             .and_then(|v| v.as_str())
-            .map(|s| s.len() as u64)
+            .map(|s| s.chars().count() as u64)
             .unwrap_or(0);
+        let req_id = if idx >= 0 {
+            format!("step:{idx}")
+        } else {
+            format!("ts:{}", (start * 1000.0).round() as i64)
+        };
         out.push(RequestRecord {
             provider: ProviderId::Gemini,
             start,
@@ -240,6 +251,7 @@ fn parse_conversation(cid: &str, tpath: &Path, db_path: &Path) -> Vec<RequestRec
                 .unwrap_or("?")
                 .to_string(),
             session_id: sid.clone(),
+            request_id: req_id,
             project: "antigravity".to_string(),
             is_subagent: false,
             tool_exec_sec: 0.0,
@@ -248,4 +260,19 @@ fn parse_conversation(cid: &str, tpath: &Path, db_path: &Path) -> Vec<RequestRec
         });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn malformed_protobuf_length_does_not_overflow_or_loop() {
+        // Field 1, wire type 2 (0x0a), varint length = u64::MAX
+        let bad = [
+            0x0a, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01,
+        ];
+        let ts = parse_pb_timestamps(&bad);
+        assert!(ts.is_empty());
+    }
 }

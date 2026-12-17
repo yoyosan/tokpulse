@@ -45,53 +45,81 @@ pub fn ensure_starter_pricing_file() -> PathBuf {
     p
 }
 
-fn parse_pricing_toml(text: &str) -> Vec<PricingRule> {
+fn parse_pricing_toml(text: &str) -> Result<Vec<PricingRule>, String> {
     let mut rules = Vec::new();
-    for raw_line in text.lines() {
+    for (idx, raw_line) in text.lines().enumerate() {
+        let line_no = idx + 1;
         let line = raw_line.split('#').next().unwrap_or("").trim();
         if line.is_empty() || line.starts_with('[') {
             continue;
         }
         let Some((k, v)) = line.split_once('=') else {
-            continue;
+            return Err(format!("line {line_no}: expected `pattern = [...]`"));
         };
         let pattern = k.trim().trim_matches('"').trim_matches('\'').to_lowercase();
-        let vals_str = v.trim().trim_start_matches('[').trim_end_matches(']');
-        let nums: Vec<f64> = vals_str
-            .split(',')
-            .filter_map(|s| s.trim().parse::<f64>().ok())
-            .collect();
-        if !pattern.is_empty() && nums.len() >= 2 {
-            let input = nums[0];
-            let output = nums[1];
-            let cache_write = *nums.get(2).unwrap_or(&input);
-            let cache_read = *nums.get(3).unwrap_or(&(input * 0.1));
-            rules.push(PricingRule {
-                pattern,
-                input,
-                output,
-                cache_write,
-                cache_read,
-            });
+        let trimmed_v = v.trim();
+        if !trimmed_v.starts_with('[') || !trimmed_v.ends_with(']') {
+            return Err(format!(
+                "line {line_no}: expected bracketed rate array `[...]`"
+            ));
         }
+        let vals_str = &trimmed_v[1..trimmed_v.len() - 1];
+        let mut nums = Vec::new();
+        for part in vals_str.split(',') {
+            let p = part.trim();
+            if p.is_empty() {
+                continue;
+            }
+            let val = p
+                .parse::<f64>()
+                .map_err(|_| format!("line {line_no}: invalid number `{p}`"))?;
+            if !val.is_finite() || val < 0.0 {
+                return Err(format!(
+                    "line {line_no}: rate `{p}` must be finite and non-negative"
+                ));
+            }
+            nums.push(val);
+        }
+        if pattern.is_empty() || nums.len() < 2 || nums.len() > 4 {
+            return Err(format!(
+                "line {line_no}: expected non-empty pattern and 2..=4 rates"
+            ));
+        }
+        let input = nums[0];
+        let output = nums[1];
+        let cache_write = *nums.get(2).unwrap_or(&input);
+        let cache_read = *nums.get(3).unwrap_or(&(input * 0.1));
+        rules.push(PricingRule {
+            pattern,
+            input,
+            output,
+            cache_write,
+            cache_read,
+        });
     }
-    rules
+    Ok(rules)
 }
 
-pub fn reload_pricing_overrides() {
-    let rules = std::fs::read_to_string(pricing_path())
-        .map(|s| parse_pricing_toml(&s))
-        .unwrap_or_default();
+pub fn reload_pricing_overrides() -> Result<usize, String> {
+    let text = match std::fs::read_to_string(pricing_path()) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("read pricing.toml: {e}")),
+    };
+    let rules = parse_pricing_toml(&text)?;
+    let count = rules.len();
     let lock = OVERRIDES.get_or_init(|| RwLock::new(Vec::new()));
     if let Ok(mut w) = lock.write() {
         *w = rules;
     }
+    Ok(count)
 }
 
 pub fn lookup_pricing(provider: ProviderId, model: &str) -> (f64, f64, f64, f64) {
     let lock = OVERRIDES.get_or_init(|| {
         let rules = std::fs::read_to_string(pricing_path())
-            .map(|s| parse_pricing_toml(&s))
+            .ok()
+            .and_then(|s| parse_pricing_toml(&s).ok())
             .unwrap_or_default();
         RwLock::new(rules)
     });
@@ -123,9 +151,15 @@ mod tests {
             "ollama/*" = [0.0, 0.0, 0.0, 0.0]
             "deepseek-chat" = [0.28, 0.42, 0.28, 0.028]
             "#,
-        );
+        )
+        .unwrap();
         assert_eq!(rules.len(), 2);
         assert_eq!(rules[0].pattern, "ollama/*");
         assert!((rules[1].cache_read - 0.028).abs() < 1e-6);
+
+        // Rejects invalid / negative / NaN rates instead of silently shifting columns
+        assert!(parse_pricing_toml(r#""bad" = [1.0, nope, 2.0]"#).is_err());
+        assert!(parse_pricing_toml(r#""neg" = [-1.0, 2.0]"#).is_err());
+        assert!(parse_pricing_toml(r#""nan" = [NaN, 2.0]"#).is_err());
     }
 }

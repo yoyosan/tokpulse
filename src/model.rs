@@ -35,6 +35,19 @@ impl ProviderId {
         }
     }
 
+    pub fn from_slug(s: &str) -> Option<Self> {
+        match s {
+            "claude" => Some(Self::Claude),
+            "gemini" => Some(Self::Gemini),
+            "codex" => Some(Self::Codex),
+            "deepseek" => Some(Self::DeepSeek),
+            "kimi" => Some(Self::Kimi),
+            "zcode" => Some(Self::ZCode),
+            "opencode" => Some(Self::OpenCode),
+            _ => None,
+        }
+    }
+
     pub fn display_name(&self) -> &'static str {
         match self {
             Self::Claude => "Claude Code",
@@ -120,7 +133,34 @@ impl ProviderId {
             Self::DeepSeek => 128_000,
             Self::Kimi => 256_000,
             Self::ZCode => 200_000,
-            Self::OpenCode => 200_000,
+            Self::OpenCode => {
+                if ml.contains("gemini") {
+                    1_000_000
+                } else if ml.contains("deepseek") {
+                    128_000
+                } else if ml.contains("astra") {
+                    400_000
+                } else if ml.contains("gpt-") {
+                    272_000
+                } else if ml.contains("kimi") {
+                    256_000
+                } else if ml.contains("1m") {
+                    1_000_000
+                } else {
+                    200_000
+                }
+            }
+        }
+    }
+
+    /// Context window accounting for observed prompt sizes (e.g. Claude 1M tier
+    /// without `"1m"` in the model ID).
+    pub fn effective_context_window(&self, model: &str, observed_prompt: u64) -> u64 {
+        let base = self.context_window(model);
+        if observed_prompt > base {
+            1_000_000.max(observed_prompt)
+        } else {
+            base
         }
     }
 
@@ -182,7 +222,30 @@ impl ProviderId {
                     (1.40, 4.40, 1.40, 0.26)
                 }
             }
-            Self::OpenCode => (1.0, 4.0, 1.0, 0.10),
+            Self::OpenCode => {
+                if ml.contains("claude")
+                    || ml.contains("opus")
+                    || ml.contains("sonnet")
+                    || ml.contains("haiku")
+                    || ml.contains("fable")
+                {
+                    Self::Claude.default_pricing(model)
+                } else if ml.contains("gpt")
+                    || ml.contains("astra")
+                    || ml.contains("sol")
+                    || ml.contains("codex")
+                {
+                    Self::Codex.default_pricing(model)
+                } else if ml.contains("gemini") || ml.contains("hydrogen") {
+                    Self::Gemini.default_pricing(model)
+                } else if ml.contains("kimi") {
+                    Self::Kimi.default_pricing(model)
+                } else if ml.contains("glm") {
+                    Self::ZCode.default_pricing(model)
+                } else {
+                    (1.0, 4.0, 1.0, 0.10)
+                }
+            }
         }
     }
 }
@@ -203,6 +266,9 @@ pub struct RequestRecord {
     pub text_chars: u64,
     pub model: String,
     pub session_id: String,
+    /// Stable per-request identifier from the provider log (empty falls back to rounded `start`).
+    #[serde(default)]
+    pub request_id: String,
     pub project: String,
     pub is_subagent: bool,
     /// Local tool execution time preceding this request (seconds).
@@ -218,12 +284,23 @@ impl RequestRecord {
         self.end - self.start
     }
 
+    pub fn stable_request_id(&self) -> String {
+        if !self.request_id.is_empty() {
+            self.request_id.clone()
+        } else {
+            let start_ms = (self.start * 1000.0).round() as i64;
+            format!("ts:{start_ms}")
+        }
+    }
+
     pub fn prompt_tokens(&self) -> u64 {
-        self.input_tokens + self.cache_read_tokens + self.cache_write_tokens
+        self.input_tokens
+            .saturating_add(self.cache_read_tokens)
+            .saturating_add(self.cache_write_tokens)
     }
 
     pub fn uncached_prompt_tokens(&self) -> u64 {
-        self.input_tokens + self.cache_write_tokens
+        self.input_tokens.saturating_add(self.cache_write_tokens)
     }
 
     pub fn total_gap(&self) -> f64 {
@@ -359,6 +436,7 @@ mod tests {
             text_chars: 2_400,
             model: "claude-opus-5-5".to_string(),
             session_id: "sess1".to_string(),
+            request_id: "req-1".to_string(),
             project: "demo".to_string(),
             is_subagent: false,
             tool_exec_sec: 2.0,

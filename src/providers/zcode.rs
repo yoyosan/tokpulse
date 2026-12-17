@@ -1,9 +1,7 @@
-use super::{file_modified_since, iso_ts, ProviderAdapter};
+use super::{file_modified_since, iso_ts, read_lossy_lines, ProviderAdapter};
 use crate::model::{ProviderId, RequestRecord};
 use rayon::prelude::*;
 use serde_json::Value;
-use std::fs::File;
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use walkdir::WalkDir;
@@ -43,27 +41,40 @@ impl ProviderAdapter for ZCodeAdapter {
             .map(|e| e.into_path())
             .collect();
 
-        files.par_iter().flat_map(|p| parse_rollout(p)).collect()
+        files
+            .par_iter()
+            .flat_map(|p| super::cached_parse_file(p, parse_rollout))
+            .collect()
     }
 }
 
-fn norm_sid(raw: &str) -> String {
+fn norm_sid(raw: &str, fallback: &str) -> String {
     let mut s = raw.trim();
     for pfx in ["model-io-session_", "model-io-sess_", "session_", "sess_"] {
         if let Some(rest) = s.strip_prefix(pfx) {
             s = rest;
         }
     }
-    s.chars().take(8).collect()
+    if s.is_empty() {
+        fallback.to_string()
+    } else {
+        s.to_string()
+    }
 }
 
 fn parse_rollout(path: &Path) -> Vec<RequestRecord> {
-    let Ok(f) = File::open(path) else {
+    let lines = read_lossy_lines(path);
+    if lines.is_empty() {
         return vec![];
-    };
+    }
+    let fallback_sid = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("zcode")
+        .to_string();
     let mut out = Vec::new();
     let mut prev_tools: Vec<String> = Vec::new();
-    for line in BufReader::new(f).lines().map_while(Result::ok) {
+    for line in lines {
         if !line.contains("\"outputTokens\"") {
             continue;
         }
@@ -88,21 +99,21 @@ fn parse_rollout(path: &Path) -> Vec<RequestRecord> {
         let Some(s) = d.get("startedAt").and_then(|v| v.as_str()).and_then(iso_ts) else {
             continue;
         };
-        let mut e = match d
+        let dur_ms = d
+            .get("durationMs")
+            .and_then(|v| v.as_f64())
+            .filter(|&ms| ms.is_finite() && ms > 0.0);
+        let e = if let Some(ms) = dur_ms {
+            s + ms / 1000.0
+        } else if let Some(c) = d
             .get("completedAt")
             .and_then(|v| v.as_str())
             .and_then(iso_ts)
         {
-            Some(v) => v,
-            None => continue,
+            c
+        } else {
+            continue;
         };
-        if let Some(ms) = d
-            .get("durationMs")
-            .and_then(|v| v.as_f64())
-            .filter(|&ms| ms > 0.0)
-        {
-            e = s + ms / 1000.0;
-        }
         let next_tools: Vec<String> = resp
             .get("toolCalls")
             .and_then(|v| v.as_array())
@@ -121,14 +132,21 @@ fn parse_rollout(path: &Path) -> Vec<RequestRecord> {
 
         let rz_chars = resp
             .get("reasoningText")
+            .or_else(|| resp.get("reasoning"))
             .and_then(|v| v.as_str())
-            .map(|s| s.len() as u64)
+            .map(|s| s.chars().count() as u64)
             .unwrap_or(0);
         let tx_chars = resp
             .get("text")
             .and_then(|v| v.as_str())
-            .map(|s| s.len() as u64)
+            .map(|s| s.chars().count() as u64)
             .unwrap_or(0);
+        let req_id = d
+            .get("id")
+            .or_else(|| d.get("requestId"))
+            .and_then(|v| v.as_str())
+            .map(String::from)
+            .unwrap_or_else(|| format!("zcode:{:.3}", s));
         out.push(RequestRecord {
             provider: ProviderId::ZCode,
             start: s,
@@ -151,7 +169,11 @@ fn parse_rollout(path: &Path) -> Vec<RequestRecord> {
                 .and_then(|v| v.as_str())
                 .unwrap_or("?")
                 .to_string(),
-            session_id: norm_sid(d.get("sessionId").and_then(|v| v.as_str()).unwrap_or("")),
+            session_id: norm_sid(
+                d.get("sessionId").and_then(|v| v.as_str()).unwrap_or(""),
+                &fallback_sid,
+            ),
+            request_id: req_id,
             project: "zcode".to_string(),
             is_subagent: false,
             tool_exec_sec: 0.0,
@@ -181,5 +203,9 @@ mod tests {
         assert_eq!(r.model, "GLM-5.4");
         assert!((r.dur() - 4.0).abs() < 1e-6);
         assert!((r.tps().unwrap() - 50.0).abs() < 1e-6);
+        assert!(
+            r.thinking_tokens > 0,
+            "reasoning field should populate thinking_tokens"
+        );
     }
 }

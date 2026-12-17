@@ -1,9 +1,7 @@
-use super::{file_modified_since, iso_ts, ProviderAdapter};
+use super::{file_modified_since, iso_ts, read_lossy_lines, ProviderAdapter};
 use crate::model::{ProviderId, RequestRecord};
 use rayon::prelude::*;
 use serde_json::Value;
-use std::fs::File;
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use walkdir::WalkDir;
@@ -40,7 +38,10 @@ impl ProviderAdapter for CodexAdapter {
             .map(|e| e.into_path())
             .collect();
 
-        files.par_iter().flat_map(|p| parse_rollout(p)).collect()
+        files
+            .par_iter()
+            .flat_map(|p| super::cached_parse_file(p, parse_rollout))
+            .collect()
     }
 }
 
@@ -56,10 +57,15 @@ fn project_of(cwd: &str) -> String {
 }
 
 fn parse_rollout(path: &Path) -> Vec<RequestRecord> {
-    let Ok(f) = File::open(path) else {
+    let lines = read_lossy_lines(path);
+    if lines.is_empty() {
         return vec![];
-    };
-    let reader = BufReader::new(f);
+    }
+    let fallback_sid = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("codex")
+        .to_string();
     let mut out = Vec::new();
     let mut last_input_ts: Option<f64> = None;
     let mut first_output_ts: Option<f64> = None;
@@ -69,8 +75,9 @@ fn parse_rollout(path: &Path) -> Vec<RequestRecord> {
     let mut prev_tools: Vec<String> = Vec::new();
     let mut model = "?".to_string();
     let mut cwd = String::new();
+    let mut saw_modern_usage = false;
 
-    for line in reader.lines().map_while(Result::ok) {
+    for line in lines {
         if !line.contains("\"timestamp\"") {
             continue;
         }
@@ -125,7 +132,7 @@ fn parse_rollout(path: &Path) -> Vec<RequestRecord> {
                                 text_acc += c
                                     .get("text")
                                     .and_then(|v| v.as_str())
-                                    .map(|s| s.len() as u64)
+                                    .map(|s| s.chars().count() as u64)
                                     .unwrap_or(0);
                             }
                         }
@@ -133,6 +140,7 @@ fn parse_rollout(path: &Path) -> Vec<RequestRecord> {
                 }
             }
             "token_usage_record" => {
+                saw_modern_usage = true;
                 let start = last_input_ts.or(prev_end);
                 let t0 = first_output_ts;
                 last_input_ts = None;
@@ -161,13 +169,16 @@ fn parse_rollout(path: &Path) -> Vec<RequestRecord> {
                     .get("reasoning_output_tokens")
                     .and_then(|v| v.as_u64())
                     .unwrap_or(0);
-                let sid = payload
+                let raw_sid = payload
                     .get("thread_id")
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
-                    .chars()
-                    .take(8)
-                    .collect();
+                    .trim();
+                let sid = if raw_sid.is_empty() {
+                    fallback_sid.clone()
+                } else {
+                    raw_sid.to_string()
+                };
                 out.push(RequestRecord {
                     provider: ProviderId::Codex,
                     start: s,
@@ -181,6 +192,60 @@ fn parse_rollout(path: &Path) -> Vec<RequestRecord> {
                     text_chars: tx,
                     model: model.clone(),
                     session_id: sid,
+                    request_id: format!("codex:{:.3}", ts),
+                    project: project_of(&cwd),
+                    is_subagent: false,
+                    tool_exec_sec: 0.0,
+                    harness_sec: 0.0,
+                    prev_tools: pt,
+                });
+                prev_end = Some(prev_end.map(|p| p.max(ts)).unwrap_or(ts));
+            }
+            "event_msg" if !saw_modern_usage => {
+                // Legacy Codex rollout schema: `event_msg` with `payload.type == "token_count"`
+                if payload.get("type").and_then(|v| v.as_str()) != Some("token_count") {
+                    continue;
+                }
+                let Some(u) = payload
+                    .pointer("/info/last_token_usage")
+                    .or_else(|| payload.get("usage"))
+                else {
+                    continue;
+                };
+                let start = last_input_ts.or(prev_end);
+                let t0 = first_output_ts;
+                last_input_ts = None;
+                first_output_ts = None;
+                let tx = std::mem::take(&mut text_acc);
+                let pt = std::mem::replace(&mut prev_tools, std::mem::take(&mut tools_acc));
+                let out_tok = u.get("output_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
+                let Some(s) = start.filter(|&s| out_tok > 0 && s <= ts) else {
+                    prev_end = Some(prev_end.map(|p| p.max(ts)).unwrap_or(ts));
+                    continue;
+                };
+                let inp = u.get("input_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
+                let cr = u
+                    .get("cached_input_tokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                let rz = u
+                    .get("reasoning_output_tokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                out.push(RequestRecord {
+                    provider: ProviderId::Codex,
+                    start: s,
+                    end: ts,
+                    first_block: t0,
+                    output_tokens: out_tok,
+                    input_tokens: inp.saturating_sub(cr),
+                    cache_read_tokens: cr,
+                    cache_write_tokens: 0,
+                    thinking_tokens: rz,
+                    text_chars: tx,
+                    model: model.clone(),
+                    session_id: fallback_sid.clone(),
+                    request_id: format!("codex:{:.3}", ts),
                     project: project_of(&cwd),
                     is_subagent: false,
                     tool_exec_sec: 0.0,
@@ -193,4 +258,29 @@ fn parse_rollout(path: &Path) -> Vec<RequestRecord> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codex_parses_legacy_event_msg_token_count_and_uses_fallback_sid() {
+        let tmp = std::env::temp_dir().join(format!("rollout-legacy-{}.jsonl", std::process::id()));
+        let lines = [
+            r#"{"timestamp":"2026-12-17T10:00:00.000Z","type":"turn_context","payload":{"model":"gpt-6.2-sol","cwd":"/tmp/demo"}}"#,
+            r#"{"timestamp":"2026-12-17T10:00:02.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"Hello"}]}}"#,
+            r#"{"timestamp":"2026-12-17T10:00:06.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"output_tokens":360,"input_tokens":5000,"cached_input_tokens":4000}}}}"#,
+        ]
+        .join("\n");
+        std::fs::write(&tmp, format!("{lines}\n")).unwrap();
+        let recs = parse_rollout(&tmp);
+        let _ = std::fs::remove_file(&tmp);
+
+        assert_eq!(recs.len(), 1);
+        assert_eq!(recs[0].output_tokens, 360);
+        assert_eq!(recs[0].input_tokens, 1000);
+        assert_eq!(recs[0].cache_read_tokens, 4000);
+        assert!(recs[0].session_id.starts_with("rollout-legacy-"));
+    }
 }

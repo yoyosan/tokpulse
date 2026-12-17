@@ -1,9 +1,7 @@
-use super::{file_modified_since, iso_ts, ProviderAdapter};
+use super::{file_modified_since, iso_ts, now_unix_secs, read_lossy_lines, ProviderAdapter};
 use crate::model::{ProviderId, RequestRecord};
 use rayon::prelude::*;
 use serde_json::Value;
-use std::fs::File;
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use walkdir::WalkDir;
@@ -40,23 +38,26 @@ impl ProviderAdapter for DeepSeekAdapter {
             .map(|e| e.into_path())
             .collect();
 
-        files.par_iter().flat_map(|p| parse_jsonl(p)).collect()
+        files
+            .par_iter()
+            .flat_map(|p| super::cached_parse_file(p, parse_jsonl))
+            .collect()
     }
 }
 
 fn parse_jsonl(path: &Path) -> Vec<RequestRecord> {
-    let Ok(f) = File::open(path) else {
+    let lines = read_lossy_lines(path);
+    if lines.is_empty() {
         return vec![];
-    };
+    }
     let sid = path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("deepseek")
-        .chars()
-        .take(12)
-        .collect::<String>();
+        .to_string();
+    let max_ts = now_unix_secs() + 300.0;
     let mut out = Vec::new();
-    for line in BufReader::new(f).lines().map_while(Result::ok) {
+    for line in lines {
         let Ok(v) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
@@ -92,11 +93,17 @@ fn parse_jsonl(path: &Path) -> Vec<RequestRecord> {
             .and_then(|x| x.as_f64())
             .map(|ms| ms / 1000.0)
             .unwrap_or(0.0);
-        let end = v
+        let raw_end = v
             .get("timestamp")
             .and_then(|x| x.as_f64().or_else(|| x.as_str().and_then(iso_ts)))
             .unwrap_or(0.0);
-        if dur <= 0.0 || end <= 0.0 {
+        // Normalize millisecond timestamps to seconds and reject implausible future dates.
+        let end = if raw_end > 1e11 {
+            raw_end / 1000.0
+        } else {
+            raw_end
+        };
+        if !dur.is_finite() || !end.is_finite() || dur <= 0.0 || end <= 0.0 || end > max_ts {
             continue;
         }
         let model = v
@@ -104,6 +111,11 @@ fn parse_jsonl(path: &Path) -> Vec<RequestRecord> {
             .and_then(|x| x.as_str())
             .unwrap_or("deepseek-chat")
             .to_string();
+        let req_id = v
+            .get("id")
+            .and_then(|x| x.as_str())
+            .map(String::from)
+            .unwrap_or_else(|| format!("ds:{:.3}", end - dur));
         out.push(RequestRecord {
             provider: ProviderId::DeepSeek,
             start: end - dur,
@@ -117,6 +129,7 @@ fn parse_jsonl(path: &Path) -> Vec<RequestRecord> {
             text_chars: 0,
             model,
             session_id: sid.clone(),
+            request_id: req_id,
             project: "deepseek".to_string(),
             is_subagent: false,
             tool_exec_sec: 0.0,

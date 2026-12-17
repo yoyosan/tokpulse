@@ -1,7 +1,7 @@
 use crate::model::{Diagnosis, ProviderId, RequestRecord};
 use std::collections::{HashMap, HashSet};
 
-pub const IDLE_GAP_SEC: f64 = 60.0;
+pub const TOOL_GAP_MAX_SEC: f64 = 600.0;
 
 pub fn percentile(xs: &[f64], q: f64) -> Option<f64> {
     if xs.is_empty() {
@@ -58,7 +58,9 @@ pub fn fill_session_gaps(recs: &mut [RequestRecord]) {
             if recs[i].tool_exec_sec == 0.0 && recs[i].harness_sec == 0.0 {
                 if let Some(pe) = prev_end {
                     let gap = recs[i].start - pe;
-                    if gap > 0.0 && gap <= IDLE_GAP_SEC {
+                    // Only attribute gaps to local tools when we have positive tool evidence
+                    // (and allow long builds/tests up to TOOL_GAP_MAX_SEC when tool names exist).
+                    if !recs[i].prev_tools.is_empty() && gap > 0.0 && gap <= TOOL_GAP_MAX_SEC {
                         recs[i].tool_exec_sec = gap;
                     }
                 }
@@ -182,11 +184,27 @@ pub fn diagnose_window(
     };
     let (eff_opt, n_sess) = wall_effective(window);
     let eff_tps = eff_opt.unwrap_or(tok as f64 / act);
-    let latest = *window.last()?;
-    let base = baselines
-        .get(&latest.model)
-        .or_else(|| baselines.get("__default__"))
-        .copied();
+    // Select latest by maximum completion timestamp rather than assuming sorted input.
+    let latest = *window.iter().max_by(|a, b| {
+        a.end
+            .partial_cmp(&b.end)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    })?;
+    // Per-model cohort for apples-to-apples slowdown comparison against that exact model's baseline.
+    let same_model_tps: Vec<f64> = clean
+        .iter()
+        .filter(|r| r.model == latest.model)
+        .filter_map(|r| r.tps())
+        .collect();
+    let same_model_tok: u64 = window
+        .iter()
+        .filter(|r| r.model == latest.model)
+        .map(|r| r.output_tokens)
+        .sum();
+    let latest_model_med = percentile(&same_model_tps, 0.5);
+    let exact_base = baselines.get(&latest.model).copied();
+    let display_base = exact_base.or_else(|| baselines.get("__default__").copied());
+
     let ttfts: Vec<f64> = window.iter().filter_map(|r| r.ttft()).collect();
     let ttft_med = percentile(&ttfts, 0.5);
     let prompt_tot: u64 = window.iter().map(|r| r.prompt_tokens()).sum();
@@ -199,8 +217,9 @@ pub fn diagnose_window(
     let think_share =
         window.iter().map(|r| r.thinking_tokens).sum::<u64>() as f64 / tok.max(1) as f64;
     let non_model_share = (tool_sec + harness_sec) / act;
-    let ctx_lim = provider.context_window(&latest.model);
+    let ctx_lim = provider.effective_context_window(&latest.model, latest.prompt_tokens());
     let ctx_fill = latest.prompt_tokens() as f64 / ctx_lim as f64;
+    let compaction_floor = (ctx_lim * 3 / 4).min(150_000);
     let tools = slowest_tools(window);
 
     let sess_suffix = if n_sess > 1 {
@@ -216,24 +235,8 @@ pub fn diagnose_window(
         sess_suffix
     );
 
-    if let Some(b) = base {
-        if b > 10.0 && (clean.len() >= 2 || tok >= 200) && model_tps < b * 0.65 {
-            let drop = (1.0 - model_tps / b) * 100.0;
-            return Some(Diagnosis {
-                badge: "🔴",
-                category: "model_slow",
-                headline: format!(
-                    "Model slow: {} at {:.0} tok/s (-{:.0}% vs {:.0} 7d base)",
-                    provider.short_model(&latest.model),
-                    model_tps,
-                    drop,
-                    b
-                ),
-                detail,
-            });
-        }
-    }
-    if ctx_fill >= 0.80 && latest.prompt_tokens() >= 150_000 {
+    // 1. Context compaction warning (relative to effective model window, works for 128k DeepSeek too)
+    if ctx_fill >= 0.80 && latest.prompt_tokens() >= compaction_floor {
         return Some(Diagnosis {
             badge: "🟠",
             category: "compaction_soon",
@@ -246,6 +249,8 @@ pub fn diagnose_window(
             detail,
         });
     }
+    // 2. Check TTFT-driven causes (cache miss & provider queue) BEFORE model_slow so
+    //    queue/prefill lag is not masked as "Model slow".
     if let (Some(tt), Some(ch)) = (ttft_med, cache_hit) {
         if tt >= 4.0 && ch < 0.55 && (prompt_tot / window.len() as u64) >= 15_000 {
             return Some(Diagnosis {
@@ -267,6 +272,25 @@ pub fn diagnose_window(
                     "Provider queue / prefill lag: TTFT {:.1}s (cache {:.0}%)",
                     tt,
                     ch * 100.0
+                ),
+                detail,
+            });
+        }
+    }
+    // 3. Per-model slowdown check: median vs exact model 7d median baseline (never __default__).
+    if let (Some(b), Some(cur_med)) = (exact_base, latest_model_med) {
+        if b > 10.0 && (same_model_tps.len() >= 2 || same_model_tok >= 300) && cur_med < b * 0.65 {
+            let drop = (1.0 - cur_med / b) * 100.0;
+            return Some(Diagnosis {
+                badge: "🔴",
+                category: "model_slow",
+                headline: format!(
+                    "Model slow: {} at {:.0} tok/s (-{:.0}% vs {:.0} 7d base, n={})",
+                    provider.short_model(&latest.model),
+                    cur_med,
+                    drop,
+                    b,
+                    same_model_tps.len()
                 ),
                 detail,
             });
@@ -309,8 +333,9 @@ pub fn diagnose_window(
             detail,
         });
     }
-    let vs = base
-        .map(|b| format!(" ({:+.0}% vs {:.0} 7d)", (model_tps / b - 1.0) * 100.0, b))
+    let display_tps = latest_model_med.unwrap_or(model_tps);
+    let vs = display_base
+        .map(|b| format!(" ({:+.0}% vs {:.0} 7d)", (display_tps / b - 1.0) * 100.0, b))
         .unwrap_or_default();
     Some(Diagnosis {
         badge: "🟢",
@@ -318,7 +343,7 @@ pub fn diagnose_window(
         headline: format!(
             "Healthy: {} {:.0} tok/s{} · {:.0} eff",
             provider.short_model(&latest.model),
-            model_tps,
+            display_tps,
             vs,
             eff_tps
         ),
@@ -344,6 +369,7 @@ mod tests {
             text_chars: 1_000,
             model: "claude-opus-5-5".to_string(),
             session_id: "s1".to_string(),
+            request_id: String::new(),
             project: "demo".to_string(),
             is_subagent: false,
             tool_exec_sec: tool,
@@ -437,16 +463,42 @@ mod tests {
     }
 
     #[test]
-    fn fills_session_gaps_up_to_idle_threshold() {
+    fn fills_session_gaps_only_with_tool_evidence() {
         let mut recs = vec![
             mk_req(0.0, 5.0, 200, 0.0, &[]),
-            mk_req(15.0, 20.0, 200, 0.0, &[]), // 10s gap -> filled
-            mk_req(120.0, 125.0, 200, 0.0, &[]), // 100s gap (>60s idle) -> ignored
+            mk_req(15.0, 20.0, 200, 0.0, &["Bash"]), // 10s tool gap -> filled
+            mk_req(50.0, 55.0, 200, 0.0, &[]),       // 30s human pause -> NOT attributed to tools
+            mk_req(205.0, 210.0, 200, 0.0, &["cargo_test"]), // 150s long build/test -> filled!
         ];
         fill_session_gaps(&mut recs);
         assert!((recs[0].tool_exec_sec - 0.0).abs() < 1e-6);
         assert!((recs[1].tool_exec_sec - 10.0).abs() < 1e-6);
         assert!((recs[2].tool_exec_sec - 0.0).abs() < 1e-6);
+        assert!((recs[3].tool_exec_sec - 150.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn mixed_models_do_not_trigger_false_slowdown() {
+        let mut slow_large = mk_req(0.0, 10.0, 400, 0.0, &[]); // 40 tok/s (normal for model A)
+        slow_large.model = "claude-fable-5-2".to_string();
+        let mut fast_small = mk_req(11.0, 13.0, 200, 0.0, &[]); // 100 tok/s (normal for model B)
+        fast_small.model = "claude-haiku-5".to_string();
+        let mut base = HashMap::new();
+        base.insert("claude-fable-5-2".to_string(), 40.0);
+        base.insert("claude-haiku-5".to_string(), 100.0);
+        let d = diagnose_window(ProviderId::Claude, &[&slow_large, &fast_small], &base).unwrap();
+        assert_eq!(d.category, "healthy");
+    }
+
+    #[test]
+    fn deepseek_128k_compaction_triggers_at_80_pct() {
+        let mut r = mk_req(0.0, 5.0, 500, 0.0, &[]);
+        r.provider = ProviderId::DeepSeek;
+        r.model = "deepseek-chat".to_string();
+        r.input_tokens = 110_000;
+        r.cache_read_tokens = 0;
+        let d = diagnose_window(ProviderId::DeepSeek, &[&r], &HashMap::new()).unwrap();
+        assert_eq!(d.category, "compaction_soon");
     }
 
     #[test]

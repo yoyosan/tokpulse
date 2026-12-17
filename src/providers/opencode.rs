@@ -47,6 +47,7 @@ impl ProviderAdapter for OpenCodeAdapter {
         ) else {
             return vec![];
         };
+        let _ = conn.busy_timeout(std::time::Duration::from_millis(200));
 
         let mut recs = Vec::new();
         let Ok(mut stmt) = conn.prepare(
@@ -114,19 +115,26 @@ impl ProviderAdapter for OpenCodeAdapter {
                 .unwrap_or("opencode")
                 .to_string();
 
+            let req_id = v
+                .get("id")
+                .and_then(|x| x.as_str())
+                .map(String::from)
+                .unwrap_or_else(|| format!("oc:{}", c_ms as i64));
+
             recs.push(RequestRecord {
                 provider: ProviderId::OpenCode,
                 start,
                 end,
                 first_block: None,
-                output_tokens: out + reas,
+                output_tokens: out.saturating_add(reas),
                 input_tokens: inp,
                 cache_read_tokens: cr,
                 cache_write_tokens: cw,
                 thinking_tokens: reas,
                 text_chars: 0,
                 model,
-                session_id: sid.chars().take(12).collect(),
+                session_id: sid,
+                request_id: req_id,
                 project,
                 is_subagent: false,
                 tool_exec_sec: 0.0,

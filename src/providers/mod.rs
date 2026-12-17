@@ -9,16 +9,88 @@ pub mod zcode;
 use crate::engine::fill_session_gaps;
 use crate::model::{ProviderId, RequestRecord};
 use jiff::Timestamp;
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::sync::{OnceLock, RwLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+type ParseCacheEntry = (u64, u128, Vec<RequestRecord>);
+static FILE_PARSE_CACHE: OnceLock<RwLock<HashMap<PathBuf, ParseCacheEntry>>> = OnceLock::new();
+
+/// Memoize parsed records per file keyed by `(byte_len, mtime_nanos)` so unchanged
+/// active-window logs are never re-opened or re-parsed on 3-second tray polls.
+pub fn cached_parse_file<F>(path: &Path, parse_fn: F) -> Vec<RequestRecord>
+where
+    F: FnOnce(&Path) -> Vec<RequestRecord>,
+{
+    let meta = std::fs::metadata(path).ok();
+    let key = meta.and_then(|m| {
+        let len = m.len();
+        let mt = m
+            .modified()
+            .ok()?
+            .duration_since(UNIX_EPOCH)
+            .ok()?
+            .as_nanos();
+        Some((len, mt))
+    });
+    let cache = FILE_PARSE_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    if let Some((len, mt)) = key {
+        if let Ok(r) = cache.read() {
+            if let Some((clen, cmt, recs)) = r.get(path) {
+                if *clen == len && *cmt == mt {
+                    return recs.clone();
+                }
+            }
+        }
+    }
+    let recs = parse_fn(path);
+    if let Some((len, mt)) = key {
+        if let Ok(mut w) = cache.write() {
+            if w.len() > 256 {
+                w.clear();
+            }
+            w.insert(path.to_path_buf(), (len, mt, recs.clone()));
+        }
+    }
+    recs
+}
+
+/// Read lines from a file without aborting on a single invalid UTF-8 byte sequence.
+pub fn read_lossy_lines(path: &Path) -> Vec<String> {
+    let Ok(f) = File::open(path) else {
+        return vec![];
+    };
+    let mut reader = BufReader::new(f);
+    let mut out = Vec::new();
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) => break,
+            Ok(_) => {
+                let s = String::from_utf8_lossy(&buf);
+                out.push(s.trim_end_matches(['\r', '\n']).to_string());
+            }
+            Err(_) => break,
+        }
+    }
+    out
+}
+
+pub fn now_unix_secs() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
 
 pub trait ProviderAdapter: Send + Sync {
     fn id(&self) -> ProviderId;
     fn default_root(&self) -> Option<PathBuf>;
     fn collect_since(&self, min_mtime: Option<SystemTime>) -> Vec<RequestRecord>;
-    fn collect(&self) -> Vec<RequestRecord> {
-        self.collect_since(None)
-    }
 }
 
 pub fn file_modified_since(path: &Path, min_mtime: Option<SystemTime>) -> bool {
@@ -62,21 +134,6 @@ fn normalize_provider_routing(recs: &mut [RequestRecord]) {
     }
 }
 
-pub fn collect_provider(id: ProviderId) -> Vec<RequestRecord> {
-    if id == ProviderId::DeepSeek {
-        return collect_all_since(None)
-            .into_iter()
-            .filter(|r| r.provider == ProviderId::DeepSeek)
-            .collect();
-    }
-    let adapter = all_adapters().into_iter().find(|a| a.id() == id);
-    let mut recs = adapter.map(|a| a.collect()).unwrap_or_default();
-    normalize_provider_routing(&mut recs);
-    recs.retain(|r| r.provider == id);
-    fill_session_gaps(&mut recs);
-    recs
-}
-
 pub fn collect_all_since(min_mtime: Option<SystemTime>) -> Vec<RequestRecord> {
     use rayon::prelude::*;
     let adapters = all_adapters();
@@ -86,7 +143,24 @@ pub fn collect_all_since(min_mtime: Option<SystemTime>) -> Vec<RequestRecord> {
         .collect();
     normalize_provider_routing(&mut all);
     fill_session_gaps(&mut all);
+    all.sort_by(|a, b| {
+        a.end
+            .partial_cmp(&b.end)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     all
+}
+
+/// Single-pass collection across all adapters, grouped by attributed `ProviderId`
+/// (avoids rescanning every provider twice when DeepSeek is included).
+pub fn collect_all_grouped(
+    min_mtime: Option<SystemTime>,
+) -> HashMap<ProviderId, Vec<RequestRecord>> {
+    let mut grouped: HashMap<ProviderId, Vec<RequestRecord>> = HashMap::new();
+    for r in collect_all_since(min_mtime) {
+        grouped.entry(r.provider).or_default().push(r);
+    }
+    grouped
 }
 
 pub fn collect_all_recent(lookback_secs: u64) -> Vec<RequestRecord> {
@@ -122,6 +196,7 @@ mod tests {
                 text_chars: 0,
                 model: "deepseek-reasoner".to_string(),
                 session_id: "s1".to_string(),
+                request_id: "r1".to_string(),
                 project: "p".to_string(),
                 is_subagent: false,
                 tool_exec_sec: 0.0,
@@ -141,6 +216,7 @@ mod tests {
                 text_chars: 0,
                 model: "claude-opus-5-5".to_string(),
                 session_id: "s1".to_string(),
+                request_id: "r2".to_string(),
                 project: "p".to_string(),
                 is_subagent: false,
                 tool_exec_sec: 0.0,
