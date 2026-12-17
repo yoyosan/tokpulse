@@ -342,8 +342,24 @@ fn seg_alpha(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32, radius: f32) 
     smoothstep(radius + 0.06, radius - 0.04, d)
 }
 
-/// Clean, pixel-aligned provider label (icon is attached natively via `Submenu::set_icon`).
-fn provider_row_label(p: &ProviderLiveState) -> String {
+fn health_dot(level: Option<HealthLevel>) -> &'static str {
+    match level {
+        Some(HealthLevel::Healthy) => "🟢",
+        Some(HealthLevel::Tools) => "🟡",
+        Some(HealthLevel::Queue) => "🟠",
+        Some(HealthLevel::Slow) => "🔴",
+        Some(HealthLevel::Thinking) => "🟣",
+        None => "⚪",
+    }
+}
+
+/// Clean, pixel-aligned provider label with fixed-width health dot.
+fn provider_row_label(p: &ProviderLiveState, cfg: &TokPulseConfig) -> String {
+    let dot = if cfg.show_health_badge {
+        format!("{}  ", health_dot(health_of(p)))
+    } else {
+        String::new()
+    };
     if p.active {
         let spd = p
             .win5_tps
@@ -358,11 +374,11 @@ fn provider_row_label(p: &ProviderLiveState) -> String {
             .prompt_tps_med
             .map(|v| format!(" · {:.0}k/s", v / 1e3))
             .unwrap_or_default();
-        format!("{}  —  {spd} · {eff}{pr}", p.id.display_name())
+        format!("{dot}{}  —  {spd} · {eff}{pr}", p.id.display_name())
     } else if let Some(b) = p.base_7d {
-        format!("{}  —  idle · {b:.0} 7d", p.id.display_name())
+        format!("{dot}{}  —  idle · {b:.0} 7d", p.id.display_name())
     } else {
-        format!("{}  —  idle", p.id.display_name())
+        format!("{dot}{}  —  idle", p.id.display_name())
     }
 }
 
@@ -514,7 +530,7 @@ impl MenuHandles {
 
         let mut providers = Vec::with_capacity(ProviderId::ALL.len());
         for p in &snap.providers {
-            let submenu = Submenu::new(provider_row_label(p), true);
+            let submenu = Submenu::new(provider_row_label(p, cfg), true);
             submenu.set_icon(Some(render_menu_icon(p.id, health_of(p), cfg)));
             populate_provider_submenu(&submenu, p);
             let _ = menu.append(&submenu);
@@ -603,7 +619,7 @@ impl MenuHandles {
             let Some(p) = snap.providers.iter().find(|x| x.id == h.id) else {
                 continue;
             };
-            h.submenu.set_text(provider_row_label(p));
+            h.submenu.set_text(provider_row_label(p, cfg));
             h.submenu
                 .set_icon(Some(render_menu_icon(p.id, health_of(p), cfg)));
 
