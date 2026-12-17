@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Only run Rust checks when Rust files or Cargo manifests are staged
+if ! git diff --cached --name-only | grep -qE '(\.rs$|Cargo\.toml$|Cargo\.lock$|rustfmt\.toml$)'; then
+  exit 0
+fi
+
+echo "[pre-commit] Running cargo fmt --all..."
+cargo fmt --all
+
+# Re-stage any Rust files modified by rustfmt so formatting is always included
+STAGED_RS=$(git diff --cached --name-only --diff-filter=ACMR | grep '\.rs$' || true)
+if [ -n "$STAGED_RS" ]; then
+  echo "$STAGED_RS" | xargs git add
+fi
+
+echo "[pre-commit] Checking cargo fmt --all -- --check..."
+cargo fmt --all -- --check
+
+echo "[pre-commit] Running cargo clippy --all-targets --all-features -- -D warnings..."
+cargo clippy --all-targets --all-features -- -D warnings
+
+echo "[pre-commit] Running cargo test --quiet..."
+cargo test --quiet
+
+echo "[pre-commit] All checks passed."
