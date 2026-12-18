@@ -9,6 +9,10 @@
 
 *New to AI metrics (`tok/s`, `TTFT`, `KV-cache`, `effective speed`)? Jump to [TokPulse for Dummies](#tokpulse-for-dummies-what-do-all-these-numbers-mean).*
 
+<p align="center">
+  <img src="docs/screenshots/menubar-hero.png" alt="TokPulse native menu bar and 4-way bottleneck diagnosis dropdown" width="640" />
+</p>
+
 ---
 
 ## Quick Start
@@ -27,7 +31,8 @@ brew install https://raw.githubusercontent.com/yoyosan/tokpulse/main/Formula/tok
 
 **Windows:** Download `tokpulse-v*-x86_64-pc-windows-msvc.zip` from [GitHub Releases](https://github.com/yoyosan/tokpulse/releases/latest), extract `tokpulse.exe`, and add it to your `PATH`.
 
-### 2. Or Build from Source
+<details>
+<summary><strong>Or Build from Source</strong> (requires Rust toolchain)</summary>
 
 > **Linux prerequisite:** install GTK / AppIndicator headers before building:
 > ```bash
@@ -42,7 +47,9 @@ cargo build --release
 
 The single ~3 MB binary is at `./target/release/tokpulse`.
 
-### 3. Commands
+</details>
+
+### 2. Commands
 
 ```bash
 # Run the native system tray / menu bar daemon
