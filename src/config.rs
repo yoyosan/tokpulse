@@ -31,6 +31,8 @@ pub struct TokPulseConfig {
     pub colorful_icons: bool,
     #[serde(default = "default_true")]
     pub show_health_badge: bool,
+    #[serde(default)]
+    pub tray_icon_tps: bool,
     #[serde(default = "default_true")]
     pub multi_model_bar: bool,
     #[serde(default = "default_true")]
@@ -71,6 +73,7 @@ impl Default for TokPulseConfig {
             theme: ThemeMode::System,
             colorful_icons: true,
             show_health_badge: true,
+            tray_icon_tps: false,
             multi_model_bar: true,
             show_5h_block: true,
             notify_model_slow: true,
@@ -132,6 +135,7 @@ mod tests {
         assert!(!partial.colorful_icons);
         assert_eq!(partial.theme, ThemeMode::System);
         assert_eq!(partial.bar_format, BarFormat::CleanTps);
+        assert!(!partial.tray_icon_tps);
         assert!(partial.show_5h_block);
         assert_eq!(partial.poll_secs, 3);
         assert_eq!(
@@ -143,6 +147,7 @@ mod tests {
 
         let full = TokPulseConfig {
             theme: ThemeMode::Dark,
+            tray_icon_tps: true,
             bar_format: BarFormat::OutPrompt,
             poll_secs: 5,
             ..TokPulseConfig::default()
@@ -150,6 +155,7 @@ mod tests {
         let encoded = serde_json::to_string(&full).unwrap();
         let decoded: TokPulseConfig = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded.theme, ThemeMode::Dark);
+        assert!(decoded.tray_icon_tps);
         assert_eq!(decoded.bar_format, BarFormat::OutPrompt);
         assert_eq!(decoded.poll_secs, 5);
     }

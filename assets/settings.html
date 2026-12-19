@@ -180,6 +180,13 @@
         </div>
         <input type="checkbox" id="chk-health" onchange="setVal('show_health_badge', this.checked)" />
       </div>
+      <div class="row">
+        <div>
+          <div class="label">Systray Icon TPS Digits (Linux / Windows)</div>
+          <div class="desc">Render live tok/s inside the square tray icon (leave off when using the KDE Plasma widget)</div>
+        </div>
+        <input type="checkbox" id="chk-tray-tps" onchange="setVal('tray_icon_tps', this.checked)" />
+      </div>
     </div>
 
     <div class="card">
@@ -348,6 +355,7 @@
       document.getElementById('icon-color').classList.toggle('active', !!cfg.colorful_icons);
       document.getElementById('icon-mono').classList.toggle('active', !cfg.colorful_icons);
       document.getElementById('chk-health').checked = !!cfg.show_health_badge;
+      document.getElementById('chk-tray-tps').checked = !!cfg.tray_icon_tps;
       document.getElementById('chk-multi').checked = !!cfg.multi_model_bar;
       document.getElementById('chk-block').checked = !!cfg.show_5h_block;
       document.getElementById('chk-n-slow').checked = !!cfg.notify_model_slow;

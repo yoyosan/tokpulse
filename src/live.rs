@@ -139,8 +139,32 @@ impl LiveSnapshot {
                 _ => "#22c55e",
             }
         };
+        let reports_dir = db::state_dir().join("reports");
         let to_json = |p: &ProviderLiveState| {
             let tps = p.win5_tps.or(p.last_tps).map(|v| v.round() as u64);
+            let mut meta_parts = Vec::new();
+            if let Some(tt) = p.ttft_med {
+                meta_parts.push(format!("TTFT {tt:.1}s"));
+            }
+            if let Some(ch) = p.cache_hit_pct {
+                meta_parts.push(format!("cache {ch:.0}%"));
+            }
+            if p.latest_ctx_tokens > 0 {
+                let pct = (p.latest_ctx_tokens as f64 / p.latest_ctx_limit.max(1) as f64) * 100.0;
+                meta_parts.push(format!(
+                    "ctx {}/{} ({:.0}%)",
+                    fmt_tokens(p.latest_ctx_tokens),
+                    fmt_tokens(p.latest_ctx_limit),
+                    pct
+                ));
+            }
+            if p.active_sessions > 1 {
+                meta_parts.push(format!("{} sessions", p.active_sessions));
+            }
+            if let Some((tool, secs)) = p.slowest_tools.first() {
+                meta_parts.push(format!("{tool} {secs:.1}s"));
+            }
+            let report_path = reports_dir.join(format!("{}.html", p.id.slug()));
             serde_json::json!({
                 "slug": p.id.slug(),
                 "name": p.id.display_name(),
@@ -151,6 +175,8 @@ impl LiveSnapshot {
                 "eff": p.win5_eff.map(|v| v.round() as u64),
                 "base_7d": p.base_7d.map(|v| v.round() as u64),
                 "prompt_kps": p.prompt_tps_med.map(|v| (v / 1e3).round() as u64),
+                "meta_line": meta_parts.join(" · "),
+                "report_url": format!("file://{}", report_path.display()),
                 "health_color": health_color(p),
                 "badge": p.diagnosis.as_ref().map(|d| d.badge).unwrap_or(""),
                 "headline": p.diagnosis.as_ref().map(|d| d.headline.as_str()).unwrap_or(""),

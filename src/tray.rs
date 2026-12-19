@@ -314,20 +314,302 @@ fn render_menu_icon(
     MenuIcon::from_rgba(rgba, N as u32, N as u32).expect("valid 36x36 menu icon")
 }
 
-/// Renders the menu bar icon — either a single 32×32 brand icon (with health badge),
-/// Renders a clean, crisp 64×64 square tray icon (single active brand glyph + health dot,
-/// or idle waveform) for Linux & Windows system trays where text is shown by the panel widget.
+/// Minimum Euclidean distance from point `(px, py)` to line segment `(ax, ay)-(bx, by)`.
+#[cfg(any(not(target_os = "macos"), test))]
+fn sd_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let vx = bx - ax;
+    let vy = by - ay;
+    let wx = px - ax;
+    let wy = py - ay;
+    let len2 = vx * vx + vy * vy;
+    let t = if len2 > 0.0 {
+        ((wx * vx + wy * vy) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let dx = px - (ax + t * vx);
+    let dy = py - (ay + t * vy);
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// Minimum distance from `(px, py)` to a smooth polyline sampled along a cubic Bezier curve.
+#[cfg(any(not(target_os = "macos"), test))]
+#[allow(clippy::too_many_arguments)]
+fn sd_cubic(
+    px: f32,
+    py: f32,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    x2: f32,
+    y2: f32,
+    x3: f32,
+    y3: f32,
+) -> f32 {
+    const STEPS: usize = 12;
+    let mut best = f32::MAX;
+    let mut prev_x = x0;
+    let mut prev_y = y0;
+    for i in 1..=STEPS {
+        let t = i as f32 / STEPS as f32;
+        let u = 1.0 - t;
+        let u2 = u * u;
+        let t2 = t * t;
+        let nx = u2 * u * x0 + 3.0 * u2 * t * x1 + 3.0 * u * t2 * x2 + t2 * t * x3;
+        let ny = u2 * u * y0 + 3.0 * u2 * t * y1 + 3.0 * u * t2 * y2 + t2 * t * y3;
+        best = best.min(sd_segment(px, py, prev_x, prev_y, nx, ny));
+        prev_x = nx;
+        prev_y = ny;
+    }
+    best
+}
+
+/// Minimum Euclidean distance in pixel space to a smooth geometric sans-serif digit
+/// inside a box of size `(w, h)` with local pixel coordinates `(px, py)` in `[0, w] x [0, h]`.
+#[cfg(any(not(target_os = "macos"), test))]
+fn sd_digit_px(ch: char, px: f32, py: f32, w: f32, h: f32) -> f32 {
+    let seg =
+        |x0: f32, y0: f32, x1: f32, y1: f32| sd_segment(px, py, x0 * w, y0 * h, x1 * w, y1 * h);
+    let cub = |x0: f32, y0: f32, x1: f32, y1: f32, x2: f32, y2: f32, x3: f32, y3: f32| {
+        sd_cubic(
+            px,
+            py,
+            x0 * w,
+            y0 * h,
+            x1 * w,
+            y1 * h,
+            x2 * w,
+            y2 * h,
+            x3 * w,
+            y3 * h,
+        )
+    };
+    match ch {
+        '0' => {
+            // Smooth stadium / rounded-rect ring in exact pixel space
+            let cx = 0.50 * w;
+            let cy = 0.50 * h;
+            let rx = 0.36 * w;
+            let ry = 0.42 * h;
+            let rad = (0.34 * w).min(ry);
+            let qx = (px - cx).abs() - (rx - rad);
+            let qy = (py - cy).abs() - (ry - rad);
+            let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
+            let inside = qx.max(qy).min(0.0);
+            (outside + inside - rad).abs()
+        }
+        '1' => {
+            let stem = seg(0.56, 0.08, 0.56, 0.92);
+            let flag = seg(0.26, 0.24, 0.56, 0.08);
+            let base = seg(0.30, 0.92, 0.80, 0.92);
+            stem.min(flag).min(base)
+        }
+        '2' => {
+            let arch = cub(0.16, 0.28, 0.16, 0.03, 0.86, 0.03, 0.84, 0.30);
+            let diag = cub(0.84, 0.30, 0.82, 0.52, 0.42, 0.72, 0.15, 0.92);
+            let base = seg(0.15, 0.92, 0.87, 0.92);
+            arch.min(diag).min(base)
+        }
+        '3' => {
+            let top = cub(0.18, 0.22, 0.22, 0.03, 0.86, 0.04, 0.82, 0.28);
+            let mid_in = cub(0.82, 0.28, 0.80, 0.44, 0.62, 0.48, 0.40, 0.48);
+            let mid_out = cub(0.40, 0.48, 0.68, 0.48, 0.88, 0.55, 0.86, 0.73);
+            let bot = cub(0.86, 0.73, 0.84, 0.96, 0.22, 0.97, 0.15, 0.78);
+            top.min(mid_in).min(mid_out).min(bot)
+        }
+        '4' => {
+            let diag = seg(0.68, 0.08, 0.14, 0.66);
+            let bar = seg(0.14, 0.66, 0.88, 0.66);
+            let stem = seg(0.68, 0.08, 0.68, 0.92);
+            diag.min(bar).min(stem)
+        }
+        '5' => {
+            let top = seg(0.22, 0.09, 0.82, 0.09);
+            let left = seg(0.22, 0.09, 0.18, 0.46);
+            let bowl_top = cub(0.18, 0.46, 0.36, 0.36, 0.88, 0.38, 0.86, 0.67);
+            let bowl_bot = cub(0.86, 0.67, 0.84, 0.96, 0.26, 0.97, 0.15, 0.79);
+            top.min(left).min(bowl_top).min(bowl_bot)
+        }
+        '6' => {
+            let top = cub(0.78, 0.16, 0.62, 0.02, 0.16, 0.08, 0.15, 0.56);
+            let bowl_l = cub(0.15, 0.56, 0.14, 0.96, 0.86, 0.96, 0.86, 0.66);
+            let bowl_r = cub(0.86, 0.66, 0.86, 0.38, 0.20, 0.38, 0.15, 0.62);
+            top.min(bowl_l).min(bowl_r)
+        }
+        '7' => {
+            let top = seg(0.14, 0.09, 0.86, 0.09);
+            let diag = cub(0.86, 0.09, 0.70, 0.36, 0.46, 0.64, 0.34, 0.92);
+            top.min(diag)
+        }
+        '8' => {
+            let t_l = cub(0.50, 0.07, 0.14, 0.07, 0.14, 0.46, 0.50, 0.46);
+            let t_r = cub(0.50, 0.07, 0.86, 0.07, 0.86, 0.46, 0.50, 0.46);
+            let b_l = cub(0.50, 0.46, 0.10, 0.46, 0.10, 0.93, 0.50, 0.93);
+            let b_r = cub(0.50, 0.46, 0.90, 0.46, 0.90, 0.93, 0.50, 0.93);
+            t_l.min(t_r).min(b_l).min(b_r)
+        }
+        '9' => {
+            let bot = cub(0.22, 0.84, 0.38, 0.98, 0.84, 0.92, 0.85, 0.44);
+            let bowl_r = cub(0.85, 0.44, 0.86, 0.04, 0.14, 0.04, 0.14, 0.34);
+            let bowl_l = cub(0.14, 0.34, 0.14, 0.62, 0.80, 0.62, 0.85, 0.38);
+            bot.min(bowl_r).min(bowl_l)
+        }
+        _ => f32::MAX,
+    }
+}
+
+/// Alpha-blends a foreground RGBA color over the existing pixel in `rgba`.
+#[cfg(any(not(target_os = "macos"), test))]
+fn blend_px(rgba: &mut [u8], idx: usize, r: u8, g: u8, b: u8, alpha: f32) {
+    let a = alpha.clamp(0.0, 1.0);
+    if a <= 0.001 {
+        return;
+    }
+    let dst_a = rgba[idx + 3] as f32 / 255.0;
+    let out_a = a + dst_a * (1.0 - a);
+    if out_a <= 0.001 {
+        return;
+    }
+    let blend = |src: u8, dst: u8| -> u8 {
+        ((src as f32 * a + dst as f32 * dst_a * (1.0 - a)) / out_a)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    rgba[idx] = blend(r, rgba[idx]);
+    rgba[idx + 1] = blend(g, rgba[idx + 1]);
+    rgba[idx + 2] = blend(b, rgba[idx + 2]);
+    rgba[idx + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+}
+
+/// Renders a crisp 64×64 square tray icon for Linux & Windows system trays:
+/// - Default (`tray_icon_tps = false`): clean full-frame brand glyph + health dot (or idle waveform).
+/// - Optional (`tray_icon_tps = true`): top-half brand glyph(s) + bottom-half smooth rounded pill with anti-aliased vector TPS digits.
 #[cfg(any(not(target_os = "macos"), test))]
 fn render_square_icon_rgba(snap: &LiveSnapshot, cfg: &TokPulseConfig) -> (Vec<u8>, u32, u32) {
     const N: usize = 64;
     let mut rgba = vec![0u8; N * N * 4];
     let active = snap.active_providers();
-    let (prov, hl) = if let Some(st) = active.first() {
-        (Some(st.id), health_of(st))
-    } else {
-        (None, None)
+
+    let Some(primary) = active.first() else {
+        draw_brand_glyph(&mut rgba, N, 0, 0, N, None, None, cfg);
+        return (rgba, N as u32, N as u32);
     };
-    draw_brand_glyph(&mut rgba, N, 0, 0, N, prov, hl, cfg);
+
+    if !cfg.tray_icon_tps {
+        draw_brand_glyph(
+            &mut rgba,
+            N,
+            0,
+            0,
+            N,
+            Some(primary.id),
+            health_of(primary),
+            cfg,
+        );
+        return (rgba, N as u32, N as u32);
+    }
+
+    // Top half: 1 centered brand glyph (30x30) or 2 side-by-side glyphs (28x28 each)
+    if cfg.multi_model_bar && active.len() >= 2 {
+        draw_brand_glyph(
+            &mut rgba,
+            N,
+            2,
+            1,
+            28,
+            Some(active[0].id),
+            health_of(active[0]),
+            cfg,
+        );
+        draw_brand_glyph(
+            &mut rgba,
+            N,
+            34,
+            1,
+            28,
+            Some(active[1].id),
+            health_of(active[1]),
+            cfg,
+        );
+    } else {
+        draw_brand_glyph(
+            &mut rgba,
+            N,
+            17,
+            0,
+            30,
+            Some(primary.id),
+            health_of(primary),
+            cfg,
+        );
+    }
+
+    // Bottom half: sleek anti-aliased dark pill + smooth geometric sans-serif TPS digits
+    let speed = primary
+        .win5_tps
+        .or(primary.last_tps)
+        .map(|v| format!("{}", (v.round() as u64).min(999)))
+        .unwrap_or_default();
+
+    if !speed.is_empty() {
+        let pill_x0 = 2.0_f32;
+        let pill_x1 = 62.0_f32;
+        let pill_y0 = 32.0_f32;
+        let pill_y1 = 63.0_f32;
+        let rad = 8.0_f32;
+
+        for py in 31..N {
+            for px in 1..(N - 1) {
+                let fx = px as f32 + 0.5;
+                let fy = py as f32 + 0.5;
+                let cx = fx.clamp(pill_x0 + rad, pill_x1 - rad);
+                let cy = fy.clamp(pill_y0 + rad, pill_y1 - rad);
+                let dist = ((fx - cx).powi(2) + (fy - cy).powi(2)).sqrt() - rad;
+                if dist < 1.0 {
+                    let fill_a = smoothstep(0.65, -0.55, dist);
+                    let idx = (py * N + px) * 4;
+                    blend_px(&mut rgba, idx, 16, 19, 25, fill_a * 0.94);
+                    // Crisp 1px subtle border for contrast on both light and dark panels
+                    let border_a = smoothstep(0.65, -0.35, dist) * smoothstep(-1.7, -0.55, dist);
+                    if border_a > 0.01 {
+                        blend_px(&mut rgba, idx, 148, 163, 184, border_a * 0.35);
+                    }
+                }
+            }
+        }
+
+        let chars: Vec<char> = speed.chars().collect();
+        let (digit_w, digit_h, gap, stroke_px) = match chars.len() {
+            1 => (17.0_f32, 22.0_f32, 0.0_f32, 2.05_f32),
+            2 => (16.5_f32, 22.0_f32, 3.5_f32, 2.00_f32),
+            _ => (14.5_f32, 21.0_f32, 2.5_f32, 1.80_f32),
+        };
+        let total_w = chars.len() as f32 * digit_w + (chars.len().saturating_sub(1) as f32) * gap;
+        let start_x = (N as f32 - total_w) * 0.5;
+        let start_y = pill_y0 + ((pill_y1 - pill_y0) - digit_h) * 0.5;
+
+        for (ci, ch) in chars.iter().enumerate() {
+            let ox = start_x + ci as f32 * (digit_w + gap);
+            let x_min = (ox - 3.0).floor().max(0.0) as usize;
+            let x_max = (ox + digit_w + 3.0).ceil().min(N as f32) as usize;
+            let y_min = (start_y - 3.0).floor().max(0.0) as usize;
+            let y_max = (start_y + digit_h + 3.0).ceil().min(N as f32) as usize;
+            for py in y_min..y_max {
+                for px in x_min..x_max {
+                    let lx = px as f32 + 0.5 - ox;
+                    let ly = py as f32 + 0.5 - start_y;
+                    let d_px = sd_digit_px(*ch, lx, ly, digit_w, digit_h);
+                    let a = smoothstep(stroke_px + 0.65, stroke_px - 0.55, d_px);
+                    if a > 0.01 {
+                        let idx = (py * N + px) * 4;
+                        blend_px(&mut rgba, idx, 255, 255, 255, a);
+                    }
+                }
+            }
+        }
+    }
+
     (rgba, N as u32, N as u32)
 }
 
@@ -578,8 +860,6 @@ struct MenuHandles {
     ns_menu_ptr: *mut std::ffi::c_void,
     visible_providers: Vec<ProviderId>,
     last_tray_icon_key: String,
-    #[cfg(target_os = "linux")]
-    last_linux_labels: Vec<String>,
     verdict_headline: MenuItem,
     verdict_detail: MenuItem,
     providers: Vec<ProviderMenuHandles>,
@@ -706,17 +986,11 @@ impl MenuHandles {
             menu.ns_menu()
         };
 
-        #[cfg(target_os = "linux")]
-        let last_linux_labels: Vec<String> =
-            filtered.providers.iter().map(provider_row_label).collect();
-
         let mut handles = Self {
             #[cfg(target_os = "macos")]
             ns_menu_ptr,
             visible_providers,
             last_tray_icon_key: String::new(),
-            #[cfg(target_os = "linux")]
-            last_linux_labels,
             verdict_headline,
             verdict_detail,
             providers,
@@ -855,12 +1129,12 @@ fn tray_icon_cache_key(filtered: &LiveSnapshot, cfg: &TokPulseConfig) -> String 
     let p0 = active
         .first()
         .map(|p| {
-            format!(
-                "{:?}:{:?}:{:.0}",
-                p.id,
-                health_of(p),
-                p.win5_tps.or(p.last_tps).unwrap_or(0.0).round()
-            )
+            let tps_part = if cfg.tray_icon_tps && !cfg!(target_os = "macos") {
+                format!(":{:.0}", p.win5_tps.or(p.last_tps).unwrap_or(0.0).round())
+            } else {
+                String::new()
+            };
+            format!("{:?}:{:?}{tps_part}", p.id, health_of(p))
         })
         .unwrap_or_else(|| "idle".to_string());
     let p1 = active
@@ -868,8 +1142,12 @@ fn tray_icon_cache_key(filtered: &LiveSnapshot, cfg: &TokPulseConfig) -> String 
         .map(|p| format!("{:?}:{:?}", p.id, health_of(p)))
         .unwrap_or_default();
     format!(
-        "{p0}|{p1}|{:?}|{}|{}|{}",
-        cfg.theme, cfg.colorful_icons, cfg.show_health_badge, cfg.multi_model_bar
+        "{p0}|{p1}|{:?}|{}|{}|{}|{}",
+        cfg.theme,
+        cfg.colorful_icons,
+        cfg.show_health_badge,
+        cfg.multi_model_bar,
+        cfg.tray_icon_tps
     )
 }
 
@@ -883,15 +1161,8 @@ fn apply_tray_state(
     snap.write_live_json(cfg);
     let filtered = snap.filtered_for(cfg);
     let desired: Vec<ProviderId> = filtered.providers.iter().map(|p| p.id).collect();
-    #[cfg(target_os = "linux")]
-    let linux_labels_changed = {
-        let cur: Vec<String> = filtered.providers.iter().map(provider_row_label).collect();
-        cur != handles.last_linux_labels
-    };
-    #[cfg(not(target_os = "linux"))]
-    let linux_labels_changed = false;
 
-    if desired != handles.visible_providers || linux_labels_changed {
+    if desired != handles.visible_providers {
         let prev_icon_key = std::mem::take(&mut handles.last_tray_icon_key);
         let (new_menu, mut new_handles) = MenuHandles::build(snap, cfg);
         new_handles.last_tray_icon_key = prev_icon_key;
@@ -922,7 +1193,7 @@ fn apply_tray_state(
     #[cfg(target_os = "macos")]
     tray_icon.set_title(Some(filtered.bar_title_for(cfg)));
     #[cfg(target_os = "linux")]
-    tray_icon.set_title(Some(filtered.bar_title_for(cfg)));
+    tray_icon.set_title(Some(format!("TokPulse — {}", filtered.bar_title_for(cfg))));
 
     let _ = tray_icon.set_tooltip(Some(filtered.tooltip_for(cfg)));
     handles.update(&filtered, cfg, refreshing);
@@ -982,11 +1253,19 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
         }
         .with_title(initial_filtered.bar_title_for(&initial_cfg));
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        builder = builder.with_icon(icon).with_title(format!(
+            "TokPulse — {}",
+            initial_filtered.bar_title_for(&initial_cfg)
+        ));
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "linux")))]
     {
         builder = builder.with_icon(icon);
     }
 
+    menu_handles.last_tray_icon_key = tray_icon_cache_key(&initial_filtered, &initial_cfg);
     let tray_icon: TrayIcon = builder.build().expect("failed to create system tray icon");
 
     // Background polling thread
@@ -1189,5 +1468,23 @@ mod tests {
             .filter(|px| px[3] > 0)
             .count();
         assert!(non_empty > 200, "expected crisp non-empty 64x64 brand icon");
+
+        // Optional live TPS digits mode renders white digits in the bottom half
+        let cfg_tps = TokPulseConfig {
+            tray_icon_tps: true,
+            ..cfg
+        };
+        let (rgba_tps, w2, h2) = render_square_icon_rgba(&snap, &cfg_tps);
+        assert_eq!((w2, h2), (64, 64));
+        let bottom_white = rgba_tps[(33 * 64 * 4)..]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[0] == 255 && px[1] == 255 && px[2] == 255 && px[3] == 255)
+            .count();
+        assert!(
+            bottom_white > 100,
+            "expected crisp white TPS digits in lower half when tray_icon_tps=true"
+        );
     }
 }

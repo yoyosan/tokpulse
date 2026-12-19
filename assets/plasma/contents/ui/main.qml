@@ -58,7 +58,9 @@ PlasmoidItem {
             anchors.fill: parent
             anchors.margins: 2
             radius: 6
-            color: compactRoot.containsMouse ? Qt.rgba(1, 1, 1, 0.08) : "transparent"
+            color: compactRoot.containsMouse
+                ? Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.08)
+                : "transparent"
         }
 
         RowLayout {
@@ -158,8 +160,8 @@ PlasmoidItem {
     }
 
     fullRepresentation: Item {
-        Layout.minimumWidth: 370
-        Layout.preferredWidth: 390
+        Layout.minimumWidth: 380
+        Layout.preferredWidth: 420
         Layout.minimumHeight: popupCol.implicitHeight + Kirigami.Units.largeSpacing * 2
         Layout.preferredHeight: popupCol.implicitHeight + Kirigami.Units.largeSpacing * 2
 
@@ -196,56 +198,113 @@ PlasmoidItem {
                 Layout.fillWidth: true
             }
 
-            // Provider rows
+            // Clickable provider rows (click any provider to open its HTML report)
             Repeater {
                 model: (!root.isStale && root.liveData && root.liveData.providers) ? root.liveData.providers : []
 
-                RowLayout {
+                Rectangle {
+                    id: provCard
                     required property var modelData
                     Layout.fillWidth: true
-                    spacing: 8
+                    implicitHeight: provCol.implicitHeight + 10
+                    radius: 6
+                    color: provMouse.containsMouse
+                        ? Qt.rgba(Kirigami.Theme.highlightColor.r, Kirigami.Theme.highlightColor.g, Kirigami.Theme.highlightColor.b, 0.14)
+                        : (modelData.active
+                            ? Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.05)
+                            : "transparent")
 
-                    Item {
-                        Layout.preferredWidth: 18
-                        Layout.preferredHeight: 18
-                        PlasmaComponents.Label {
-                            anchors.centerIn: parent
-                            text: modelData.glyph || "●"
-                            color: modelData.accent || Kirigami.Theme.textColor
-                            font.pixelSize: 14
-                            font.bold: true
-                        }
-                        Rectangle {
-                            visible: !!(modelData.active && modelData.health_color)
-                            width: 7
-                            height: 7
-                            radius: 3.5
-                            anchors.right: parent.right
-                            anchors.bottom: parent.bottom
-                            color: modelData.health_color || "#22c55e"
-                            border.width: 1
-                            border.color: Kirigami.Theme.backgroundColor
-                        }
-                    }
-
-                    PlasmaComponents.Label {
-                        text: modelData.name
-                        font.weight: modelData.active ? Font.DemiBold : Font.Normal
-                        Layout.fillWidth: true
-                    }
-
-                    PlasmaComponents.Label {
-                        text: {
-                            if (modelData.active) {
-                                var s = (modelData.tps !== null && modelData.tps !== undefined ? modelData.tps + " t/s" : "–");
-                                var e = (modelData.eff !== null && modelData.eff !== undefined ? " · " + modelData.eff + " eff" : "");
-                                var p = (modelData.prompt_kps !== null && modelData.prompt_kps !== undefined ? " · " + modelData.prompt_kps + "k/s" : "");
-                                return s + e + p;
+                    MouseArea {
+                        id: provMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            if (provCard.modelData && provCard.modelData.report_url) {
+                                Qt.openUrlExternally(provCard.modelData.report_url);
+                                root.expanded = false;
                             }
-                            return modelData.base_7d ? ("idle · " + modelData.base_7d + " 7d") : "idle";
                         }
-                        color: modelData.active ? Kirigami.Theme.textColor : Kirigami.Theme.disabledTextColor
-                        font.pixelSize: 12
+                    }
+
+                    ColumnLayout {
+                        id: provCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 6
+                        anchors.rightMargin: 6
+                        spacing: 3
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            Item {
+                                Layout.preferredWidth: 18
+                                Layout.preferredHeight: 18
+                                PlasmaComponents.Label {
+                                    anchors.centerIn: parent
+                                    text: provCard.modelData.glyph || "●"
+                                    color: (root.liveData && root.liveData.colorful_icons)
+                                        ? (provCard.modelData.accent || Kirigami.Theme.textColor)
+                                        : Kirigami.Theme.textColor
+                                    font.pixelSize: 14
+                                    font.bold: true
+                                }
+                                Rectangle {
+                                    visible: !!(root.liveData && root.liveData.show_health_badge && provCard.modelData.active && provCard.modelData.health_color)
+                                    width: 7
+                                    height: 7
+                                    radius: 3.5
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    color: provCard.modelData.health_color || "#22c55e"
+                                    border.width: 1
+                                    border.color: Kirigami.Theme.backgroundColor
+                                }
+                            }
+
+                            PlasmaComponents.Label {
+                                text: provCard.modelData.name
+                                font.weight: provCard.modelData.active ? Font.DemiBold : Font.Normal
+                                font.pixelSize: 12
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                            }
+
+                            PlasmaComponents.Label {
+                                text: {
+                                    if (provCard.modelData.active) {
+                                        var s = (provCard.modelData.tps !== null && provCard.modelData.tps !== undefined ? provCard.modelData.tps + " t/s" : "–");
+                                        var e = (provCard.modelData.eff !== null && provCard.modelData.eff !== undefined ? " · " + provCard.modelData.eff + " eff" : "");
+                                        var p = (provCard.modelData.prompt_kps !== null && provCard.modelData.prompt_kps !== undefined ? " · " + provCard.modelData.prompt_kps + "k/s" : "");
+                                        return s + e + p;
+                                    }
+                                    return provCard.modelData.base_7d ? ("idle · " + provCard.modelData.base_7d + " 7d") : "idle";
+                                }
+                                color: provCard.modelData.active ? Kirigami.Theme.textColor : Kirigami.Theme.disabledTextColor
+                                font.pixelSize: 12
+                            }
+
+                            PlasmaComponents.Label {
+                                visible: provMouse.containsMouse
+                                text: "↗"
+                                color: Kirigami.Theme.disabledTextColor
+                                font.pixelSize: 11
+                            }
+                        }
+
+                        // Secondary 5m telemetry line for active providers (TTFT, cache %, ctx, sessions, slowest tool)
+                        PlasmaComponents.Label {
+                            visible: !!(provCard.modelData.active && provCard.modelData.meta_line)
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 26
+                            text: provCard.modelData.meta_line || ""
+                            color: Kirigami.Theme.disabledTextColor
+                            font.pixelSize: 11
+                            elide: Text.ElideRight
+                        }
                     }
                 }
             }
