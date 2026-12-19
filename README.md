@@ -35,9 +35,13 @@ brew install https://raw.githubusercontent.com/yoyosan/tokpulse/main/Formula/tok
 <details>
 <summary><strong>Or Build from Source</strong> (requires Rust toolchain)</summary>
 
-> **Linux prerequisite:** install GTK headers before building:
+> **Linux prerequisite:** install GTK3 headers before building:
 > ```bash
+> # Debian / Ubuntu
 > sudo apt-get install -y libgtk-3-dev libxdo-dev
+>
+> # Arch / CachyOS
+> sudo pacman -S --needed gtk3 xdotool
 > ```
 
 ```bash
@@ -85,6 +89,18 @@ tokpulse summary
 tokpulse watch
 tokpulse watch --waybar --once
 ```
+
+### 3. Linux Desktop Setup (KDE Plasma 6, Waybar & Other DEs)
+
+- **KDE Plasma 6 (Horizontal Panel Bar `✦ 65 | K 47`):**
+  1. Start the background daemon at login: `tokpulse autostart install` (sets up `systemctl --user` `tokpulse.service`).
+  2. Install the native Plasma 6 widget: `tokpulse plasma install`.
+  3. Right-click your KDE panel → **Add Widgets…** → search **"TokPulse"** → drag it onto your panel. Click any active/idle provider in the popup to open its offline HTML report.
+  4. *(Optional)* To avoid a duplicate systray icon alongside the panel widget, right-click the System Tray `^` arrow → **Configure System Tray…** → **Entries** → set **TokPulse** to **Always hidden** (`Settings…` and `Quit` stay one click away in the drawer).
+- **Other Linux Desktops (GNOME, XFCE, Cinnamon, etc.):**
+  - Run `tokpulse autostart install` (uses native `StatusNotifierItem` / `ksni` with hover tooltips). Open **Settings…** (`Ctrl+,`) and enable **Systray Icon TPS Digits (Linux / Windows)** to render smooth anti-aliased live TPS inside the square tray icon.
+- **Hyprland / Sway (Waybar):**
+  - Point a Waybar `custom/tokpulse` module at `tokpulse watch --waybar --once` (`"return-type": "json"`, `"interval": 3`).
 
 ---
 
