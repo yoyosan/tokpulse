@@ -9,14 +9,31 @@ use jiff::{tz::TimeZone, Timestamp, ZonedDateTime};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{OnceLock, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const ACTIVE_WINDOW_SECS: f64 = 300.0; // 5 minutes
 pub const BURN_WINDOW_SECS: f64 = 1800.0; // 30 minutes
 pub const LIVE_HTTP_PORT: u16 = 47621;
+const WIDGET_ACTIVE_TTL_SECS: u64 = 15;
 
 static LIVE_JSON_CACHE: OnceLock<RwLock<String>> = OnceLock::new();
+static LAST_WIDGET_POLL_SECS: AtomicU64 = AtomicU64::new(0);
+
+/// Returns `true` if a local desktop widget (e.g. KDE Plasma 6 Plasmoid) polled
+/// `http://127.0.0.1:47621/live.json` within the last 15 seconds.
+pub fn is_widget_active() -> bool {
+    let last = LAST_WIDGET_POLL_SECS.load(Ordering::Relaxed);
+    if last == 0 {
+        return false;
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    now.saturating_sub(last) <= WIDGET_ACTIVE_TTL_SECS
+}
 
 fn live_json_cache() -> &'static RwLock<String> {
     LIVE_JSON_CACHE.get_or_init(|| RwLock::new(String::new()))
@@ -65,6 +82,12 @@ fn handle_live_http(mut stream: std::net::TcpStream) {
         );
         return;
     }
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    LAST_WIDGET_POLL_SECS.store(now, Ordering::Relaxed);
 
     let header = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",

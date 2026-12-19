@@ -31,6 +31,7 @@ enum UserEvent {
 const ID_OPEN_COMPARE: &str = "open_compare";
 const ID_REFRESH_ALL: &str = "refresh_all";
 const ID_OPEN_SETTINGS: &str = "open_settings";
+const ID_HIDE_TRAY: &str = "hide_tray";
 const ID_QUIT: &str = "quit";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -859,6 +860,7 @@ struct MenuHandles {
     #[cfg(target_os = "macos")]
     ns_menu_ptr: *mut std::ffi::c_void,
     visible_providers: Vec<ProviderId>,
+    widget_active: bool,
     last_tray_icon_key: String,
     verdict_headline: MenuItem,
     verdict_detail: MenuItem,
@@ -915,7 +917,7 @@ fn enabled_provider_names(cfg: &TokPulseConfig) -> String {
 }
 
 impl MenuHandles {
-    fn build(snap: &LiveSnapshot, cfg: &TokPulseConfig) -> (Menu, Self) {
+    fn build(snap: &LiveSnapshot, cfg: &TokPulseConfig, widget_active: bool) -> (Menu, Self) {
         let filtered = snap.filtered_for(cfg);
         let menu = Menu::new();
         let m = cmd_mod();
@@ -973,6 +975,14 @@ impl MenuHandles {
             true,
             Some(Accelerator::new(m, Code::Comma)),
         ));
+        if widget_active {
+            let _ = menu.append(&MenuItem::with_id(
+                MenuId::new(ID_HIDE_TRAY),
+                "Hide System Tray Icon",
+                true,
+                None,
+            ));
+        }
         let _ = menu.append(&MenuItem::with_id(
             MenuId::new(ID_QUIT),
             "Quit TokPulse",
@@ -990,6 +1000,7 @@ impl MenuHandles {
             #[cfg(target_os = "macos")]
             ns_menu_ptr,
             visible_providers,
+            widget_active,
             last_tray_icon_key: String::new(),
             verdict_headline,
             verdict_detail,
@@ -1158,7 +1169,8 @@ struct ActiveTray {
 
 fn build_active_tray(snap: &LiveSnapshot, cfg: &TokPulseConfig) -> ActiveTray {
     let filtered = snap.filtered_for(cfg);
-    let (menu, mut handles) = MenuHandles::build(snap, cfg);
+    let widget_active = crate::live::is_widget_active();
+    let (menu, mut handles) = MenuHandles::build(snap, cfg, widget_active);
     let icon_img = render_tray_icon(&filtered, cfg);
 
     #[allow(unused_mut)]
@@ -1218,10 +1230,11 @@ fn apply_tray_state(
 ) {
     let filtered = snap.filtered_for(cfg);
     let desired: Vec<ProviderId> = filtered.providers.iter().map(|p| p.id).collect();
+    let widget_active = crate::live::is_widget_active();
 
-    if desired != handles.visible_providers {
+    if desired != handles.visible_providers || widget_active != handles.widget_active {
         let prev_icon_key = std::mem::take(&mut handles.last_tray_icon_key);
-        let (new_menu, mut new_handles) = MenuHandles::build(snap, cfg);
+        let (new_menu, mut new_handles) = MenuHandles::build(snap, cfg, widget_active);
         new_handles.last_tray_icon_key = prev_icon_key;
         tray_icon.set_menu(Some(Box::new(new_menu)));
         *handles = new_handles;
@@ -1423,6 +1436,23 @@ pub fn run_tray(poll_secs_override: Option<u64>, no_tray: bool) {
                         std::thread::spawn(move || {
                             let _ = open::that(&url);
                         });
+                    }
+                } else if id == ID_HIDE_TRAY {
+                    let mut next = cfg.clone();
+                    next.show_tray_icon = false;
+                    if crate::config::save_config(&next).is_ok() {
+                        if let Ok(mut w) = cfg_shared.write() {
+                            *w = next.clone();
+                        }
+                        cfg = next;
+                        sync_tray_state(
+                            &mut active_tray,
+                            &latest_snap,
+                            &cfg,
+                            no_tray,
+                            refreshing.load(Ordering::Relaxed),
+                        );
+                        pending_ui_update = false;
                     }
                 } else if id == ID_OPEN_COMPARE {
                     std::thread::spawn(|| {

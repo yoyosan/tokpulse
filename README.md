@@ -100,7 +100,7 @@ tokpulse watch --waybar --once
   1. Start the background daemon at login: `tokpulse autostart install` (sets up `systemctl --user` `tokpulse.service`).
   2. Install the native Plasma 6 widget: `tokpulse plasma install`.
   3. Right-click your KDE panel → **Add Widgets…** → search **"TokPulse"** → drag it onto your panel. Click any active/idle provider in the popup to open its offline HTML report.
-  4. *(Optional)* To remove the duplicate systray icon completely, open **Settings…** (`Ctrl+,` or `tokpulse settings`) and turn off **Show System Tray Icon** (or run `tokpulse tray --no-tray`). The daemon keeps feeding the Plasma widget and OS alerts, and you can re-open Settings anytime with `tokpulse settings`.
+  4. *(Optional)* Once the Plasma widget is active, click **Hide System Tray Icon** directly from the systray menu (or toggle **Show System Tray Icon** off in Settings / run `tokpulse tray --no-tray`) to remove the duplicate tray icon completely. The daemon keeps feeding the Plasma widget and OS alerts, and you can re-open Settings anytime with `tokpulse settings`.
 - **Other Linux Desktops (GNOME, XFCE, Cinnamon, etc.):**
   - Run `tokpulse autostart install` (uses native `StatusNotifierItem` / `ksni` with hover tooltips). Open **Settings…** (`Ctrl+,`) and enable **Systray Icon TPS Digits (Linux / Windows)** to render smooth anti-aliased live TPS inside the square tray icon.
 - **Hyprland / Sway (Waybar):**

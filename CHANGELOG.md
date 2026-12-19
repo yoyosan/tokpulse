@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
-- **Option to disable the system tray icon (`show_tray_icon` / `--no-tray`)**: Added a **Show System Tray Icon** toggle in Settings (`~/.tokpulse/config.json`, default `true`) and `tokpulse tray --no-tray` CLI flag to run headless while still serving the KDE Plasma 6 widget (`live.json` + loopback HTTP), SQLite warehouse, and OS notifications.
+- **Option to disable the system tray icon (`show_tray_icon` / `--no-tray`)**: Added a **Show System Tray Icon** toggle in Settings (`~/.tokpulse/config.json`, default `true`), a 1-click **Hide System Tray Icon** action in the systray menu whenever the Plasma widget is actively polling, and a `tokpulse tray --no-tray` CLI flag to run headless while still serving the KDE Plasma 6 widget (`live.json` + loopback HTTP), SQLite warehouse, and OS notifications.
 - **`tokpulse settings` command & live config reload**: Added a standalone `tokpulse settings` CLI command to open the loopback Settings UI even when the systray icon is disabled, and automatic `~/.tokpulse/config.json` reload in the running daemon so external edits apply live without restarting.
 
 ## [0.1.3] - 2026-12-19
