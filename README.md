@@ -208,7 +208,7 @@ When a coding session feels slow, TokPulse splits your time into three buckets:
 
 ## Privacy & Security
 
-- **Zero network access:** Strictly offline — no telemetry, no update pings, no external CDN calls.
+- **Zero outbound network access:** Strictly offline — no telemetry, no update pings, no external CDN calls. The tray daemon exposes only a read-only loopback endpoint (`http://127.0.0.1:47621/live.json`) for local desktop widgets (like the KDE Plasma 6 Plasmoid) and a loopback-only CSPRNG-authenticated Settings UI.
 - **Read-only log access:** Agent SQLite databases are opened with `SQLITE_OPEN_READ_ONLY`; provider logs are never modified.
 - **Metadata only & hardened local storage:** `~/.tokpulse/` is `0700` and config, `history.db`, reports, and RFC 4180 formula-safe CSV exports are `0600`, storing only numeric timestamps, token counts, model IDs, tool names, and sanitized project basenames — never prompt contents, code snippets, or credentials.
 - **Audited supply chain:** CI enforces `rustfmt`, strict `clippy -D warnings`, `cargo-deny` (RustSec advisories + license compliance), unit & integration tests, and 3-OS builds on every commit. See [SECURITY.md](SECURITY.md).

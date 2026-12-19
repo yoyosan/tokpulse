@@ -7,10 +7,72 @@ use crate::model::{Diagnosis, ProviderId, RequestRecord};
 use crate::providers::{collect_all_recent, collect_all_since};
 use jiff::{tz::TimeZone, Timestamp, ZonedDateTime};
 use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::sync::{OnceLock, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const ACTIVE_WINDOW_SECS: f64 = 300.0; // 5 minutes
 pub const BURN_WINDOW_SECS: f64 = 1800.0; // 30 minutes
+pub const LIVE_HTTP_PORT: u16 = 47621;
+
+static LIVE_JSON_CACHE: OnceLock<RwLock<String>> = OnceLock::new();
+
+fn live_json_cache() -> &'static RwLock<String> {
+    LIVE_JSON_CACHE.get_or_init(|| RwLock::new(String::new()))
+}
+
+/// Spawns a tiny read-only, loopback-only HTTP server on `127.0.0.1:47621`
+/// serving `GET /live.json` for external desktop widgets (e.g., KDE Plasma 6
+/// Plasmoid, where Qt6 QML blocks `file://` XHR by default).
+pub fn spawn_live_server() {
+    std::thread::spawn(|| {
+        let Ok(listener) = TcpListener::bind(("127.0.0.1", LIVE_HTTP_PORT)) else {
+            return;
+        };
+        for stream in listener.incoming().flatten() {
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
+            let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
+            handle_live_http(stream);
+        }
+    });
+}
+
+fn handle_live_http(mut stream: std::net::TcpStream) {
+    let mut buf = [0u8; 512];
+    let Ok(n) = stream.read(&mut buf) else {
+        return;
+    };
+    let req = String::from_utf8_lossy(&buf[..n]);
+    let first_line = req.lines().next().unwrap_or("");
+    let is_live_get = first_line.starts_with("GET /live.json ")
+        || first_line.starts_with("GET /live.json?")
+        || first_line.starts_with("GET / ");
+
+    if !is_live_get {
+        let _ = stream
+            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return;
+    }
+
+    let body = live_json_cache()
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    if body.is_empty() {
+        let _ = stream.write_all(
+            b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        );
+        return;
+    }
+
+    let header = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(header.as_bytes());
+    let _ = stream.write_all(body.as_bytes());
+}
 
 #[derive(Debug, Clone)]
 pub struct RecentRequestRow {
@@ -161,6 +223,9 @@ impl LiveSnapshot {
         let out = db::state_dir().join("live.json");
         let tmp = out.with_extension(format!("json.tmp.{}", std::process::id()));
         if let Ok(s) = serde_json::to_string(&payload) {
+            if let Ok(mut guard) = live_json_cache().write() {
+                *guard = s.clone();
+            }
             if std::fs::write(&tmp, s).is_ok() {
                 #[cfg(unix)]
                 {

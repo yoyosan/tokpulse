@@ -960,6 +960,7 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
         collect_live_snapshot(&b)
     };
     initial_snap.write_live_json(&initial_cfg);
+    crate::live::spawn_live_server();
 
     let initial_filtered = initial_snap.filtered_for(&initial_cfg);
     let (initial_menu, mut menu_handles) = MenuHandles::build(&initial_snap, &initial_cfg);

@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Layouts
-import QtCore
 import org.kde.plasma.plasmoid
 import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
@@ -11,31 +10,24 @@ PlasmoidItem {
     property var liveData: null
     property bool isStale: true
 
-    readonly property string liveJsonUrl: {
-        var home = StandardPaths.writableLocation(StandardPaths.HomeLocation).toString();
-        if (!home.startsWith("file://")) {
-            home = "file://" + home;
-        }
-        if (home.endsWith("/")) {
-            home = home.slice(0, -1);
-        }
-        return home + "/.tokpulse/live.json";
-    }
+    readonly property string liveJsonUrl: "http://127.0.0.1:47621/live.json"
 
     function refreshLive() {
         var xhr = new XMLHttpRequest();
         xhr.open("GET", liveJsonUrl, true);
         xhr.onreadystatechange = function() {
             if (xhr.readyState === XMLHttpRequest.DONE) {
-                if (xhr.status === 200 || xhr.status === 0) {
+                if (xhr.status === 200) {
                     try {
                         var parsed = JSON.parse(xhr.responseText);
                         root.liveData = parsed;
                         var nowSec = Math.floor(Date.now() / 1000);
                         root.isStale = !parsed.updated_at || (nowSec - parsed.updated_at > 30);
                     } catch (e) {
-                        // Ignore partial read during atomic swap
+                        root.isStale = true;
                     }
+                } else {
+                    root.isStale = true;
                 }
             }
         };
@@ -189,19 +181,24 @@ PlasmoidItem {
             }
 
             PlasmaComponents.Label {
-                visible: !!(!root.isStale && root.liveData && root.liveData.verdict_detail)
+                visible: root.isStale || !!(root.liveData && root.liveData.verdict_detail)
                 Layout.fillWidth: true
-                text: root.liveData ? root.liveData.verdict_detail : ""
+                text: root.isStale
+                    ? "Start the background service: systemctl --user start tokpulse"
+                    : (root.liveData ? root.liveData.verdict_detail : "")
                 color: Kirigami.Theme.disabledTextColor
                 font.pixelSize: 11
                 wrapMode: Text.WordWrap
             }
 
-            Kirigami.Separator { Layout.fillWidth: true }
+            Kirigami.Separator {
+                visible: !!(!root.isStale && root.liveData && root.liveData.providers && root.liveData.providers.length > 0)
+                Layout.fillWidth: true
+            }
 
             // Provider rows
             Repeater {
-                model: (root.liveData && root.liveData.providers) ? root.liveData.providers : []
+                model: (!root.isStale && root.liveData && root.liveData.providers) ? root.liveData.providers : []
 
                 RowLayout {
                     required property var modelData
@@ -253,7 +250,10 @@ PlasmoidItem {
                 }
             }
 
-            Kirigami.Separator { Layout.fillWidth: true }
+            Kirigami.Separator {
+                visible: !!(!root.isStale && root.liveData && (root.liveData.burn30_line || root.liveData.block_line || root.liveData.compare_url))
+                Layout.fillWidth: true
+            }
 
             // Burn & 5h block summary
             PlasmaComponents.Label {
@@ -274,6 +274,7 @@ PlasmoidItem {
             }
 
             RowLayout {
+                visible: !!(!root.isStale && root.liveData && root.liveData.compare_url)
                 Layout.fillWidth: true
                 Layout.topMargin: 4
                 spacing: 8
