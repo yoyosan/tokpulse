@@ -1,0 +1,63 @@
+# Changelog
+
+All notable changes to **TokPulse** are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.3] - 2026-12-19
+
+### Added
+- **Native KDE Plasma 6 panel widget (`dev.tokpulse.widget`)**: Embedded Plasmoid managed via `tokpulse plasma install|uninstall|status` showing a horizontal multi-model panel bar (`✦ 65 | K 47` + health dots and `+N` overflow) and an interactive popup with verdict, live 5m telemetry (`TTFT`, `cache %`, context window, active sessions, slowest tool), 30m burn, 5h rolling block, clickable per-provider HTML reports, and a 1-click comparison report button.
+- **Read-only loopback live endpoint (`http://127.0.0.1:47621/live.json`)**: Served alongside `~/.tokpulse/live.json` so Qt 6.8+ / Plasma 6 QML widgets can poll live metrics without requiring `QML_XHR_ALLOW_FILE_READ`.
+- **Native Linux `ksni` system tray backend**: Switched Linux from `libappindicator`/GTK3 to `tray-icon`'s `ksni` (`StatusNotifierItem`) backend, adding real KDE hover tooltips, in-memory 64×64 `IconPixmap` updates (no temp PNG directory churn or `bwrap`/`glycin` child processes), and native in-place `dbusmenu` updates.
+- **Settings toggle for systray TPS digits (`tray_icon_tps`)**: Added **Systray Icon TPS Digits (Linux / Windows)** in the live Settings UI (defaults to `false` for a clean brand glyph + health dot alongside the Plasma widget; when enabled, renders live TPS inside a rounded dark pill using smooth anti-aliased vector digits).
+
+### Changed
+- Replaced the blocky 5×7 bitmap systray digits with pixel-space SDF anti-aliased geometric sans-serif digits and a cleaner rounded pill.
+- Avoided unnecessary tray icon redraws when `tray_icon_tps` is disabled (cache key only tracks TPS when digits are drawn).
+- Updated Linux build prerequisites and configuration docs in `README.md` (`libayatana-appindicator3-dev` is no longer required).
+
+### Fixed
+- Fixed Qt 6 QML type errors in the Plasma 6 widget (`font.pixelSize` integers, strict boolean `visible` bindings, and `Layout` sizing).
+- Fixed light/dark theme hover and active-card contrast in the Plasma 6 widget.
+
+## [0.1.2] - 2026-12-19
+
+### Added
+- Rendered live TPS digits directly inside the 64×64 Linux/Windows square system tray icon for desktop environments that ignore tray text labels.
+- Added hero menu bar preview screenshot to `README.md`.
+
+### Changed
+- Reorganized `README.md` to lead with Quick Start, live metrics, and 4-way bottleneck diagnosis before offline dashboards, and collapsed the Build from Source section.
+- Updated `Formula/tokpulse.rb` with `v0.1.1` checksums.
+
+### Fixed
+- Fixed stale KDE `dbusmenu` submenu labels on Linux by rebuilding the menu when provider row labels changed.
+
+## [0.1.1] - 2026-12-17
+
+### Added
+- Added 1-line `install.sh` installer with SHA-256 checksum verification for macOS and Linux.
+- Added Homebrew formula (`Formula/tokpulse.rb`).
+
+### Changed
+- Removed `compaction_soon` warning from the health status badge, OS alerts, and `README.md` glossary so context size is shown quietly without noisy warnings.
+
+## [0.1.0] - 2026-12-17
+
+### Added
+- **Core throughput & 4-way diagnosis engine**: Local, zero-telemetry Rust analyzer separating model speed (`tok/s`, pure decode, `eff`, visible `ch/s`), prompt ingestion (`TTFT`, prompt read `k/s`, fresh prefill, KV-cache hit % & dollar savings), and local tool/harness overhead against per-model rolling 7-day baselines.
+- **7 coding agent adapters**: Claude Code, Gemini (Antigravity), Codex / ChatGPT, DeepSeek (standalone + automatic cross-harness routing), Kimi Code, ZCode / GLM, and OpenCode.
+- **Native cross-platform system tray & menu bar (`tokpulse tray`)**: Multi-model side-by-side bar, colorful/monochrome brand icons with health status badges, System/Light/Dark contrast palettes, inline macOS Retina dropdown icons, keyboard shortcuts, and deferred updates while browsing open menus.
+- **Live loopback-only Settings UI (`⌘,` / `Ctrl+,`)**: CSPRNG session-token authenticated local web UI for tracked provider toggles, theme, icon style, health badge, bar format, multi-model bar, 5h block toggle, poll interval, notifications, SQLite warehouse CSV export/vacuum, and custom `pricing.toml`.
+- **Offline HTML dashboards (`tokpulse report`)**: Self-contained **Apache ECharts 6.1.0** per-provider and all-providers comparison dashboards with 1-click switcher navbar, click-to-sort columns, plain-English column tooltips, and `default-src 'none'` CSP.
+- **Persistent SQLite warehouse (`~/.tokpulse/history.db`)**: Preserves metadata-only history, powers instant 7-day baselines, 5-hour rolling block tracking (`tokpulse blocks`), daily rollups (`tokpulse daily`), and formula-safe CSV export.
+- **CLI & ecosystem tools**: `tokpulse doctor`, `tokpulse summary`, `tokpulse watch` (live TUI + `--waybar` JSON output), `tokpulse autostart` (macOS LaunchAgent / Linux `systemd --user` / Windows Startup), Smart OS notifications, `README.md` plain-English glossary, CI (`rustfmt`, `clippy -D warnings`, `cargo-deny`), unit & integration tests, and multi-OS GitHub Release workflow.
+
+### Security
+- Hardened loopback Settings HTTP server (Host/Origin validation, CSPRNG token, concurrency & size limits), `0700`/`0600` local state permissions, RFC 4180 formula-safe CSV export, `SQLITE_OPEN_READ_ONLY` agent log reads, and `rusqlite 0.44` upgrade (CVE-2026-119375).
+
+[0.1.3]: https://github.com/yoyosan/tokpulse/compare/v0.1.2...v0.1.3
+[0.1.2]: https://github.com/yoyosan/tokpulse/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/yoyosan/tokpulse/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/yoyosan/tokpulse/releases/tag/v0.1.0

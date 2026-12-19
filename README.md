@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/yoyosan/tokpulse/actions/workflows/ci.yml/badge.svg)](https://github.com/yoyosan/tokpulse/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Changelog](https://img.shields.io/badge/Changelog-Keep%20a%20Changelog-blue.svg)](CHANGELOG.md)
 
 > **Is the model slow today, or is it your harness?**
 
