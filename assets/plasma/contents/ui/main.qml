@@ -105,8 +105,8 @@ PlasmoidItem {
                     // Subtle vertical divider between 1st and 2nd active model
                     Rectangle {
                         visible: index > 0
-                        width: 1
-                        height: 12
+                        Layout.preferredWidth: 1
+                        Layout.preferredHeight: 12
                         color: Kirigami.Theme.textColor
                         opacity: 0.25
                         Layout.rightMargin: 2
@@ -114,8 +114,8 @@ PlasmoidItem {
 
                     // Colored brand glyph + bottom-right health dot
                     Item {
-                        width: 18
-                        height: 18
+                        Layout.preferredWidth: 18
+                        Layout.preferredHeight: 18
                         PlasmaComponents.Label {
                             anchors.centerIn: parent
                             text: modelData.glyph || "●"
@@ -126,7 +126,7 @@ PlasmoidItem {
                             font.bold: true
                         }
                         Rectangle {
-                            visible: root.liveData && root.liveData.show_health_badge && modelData.health_color !== ""
+                            visible: !!(root.liveData && root.liveData.show_health_badge && modelData.health_color)
                             width: 7
                             height: 7
                             radius: 3.5
@@ -153,8 +153,8 @@ PlasmoidItem {
 
             // Overflow indicator (+N) if 3+ models are active simultaneously
             PlasmaComponents.Label {
-                visible: root.liveData && !root.isStale && root.liveData.multi_model_bar
-                    && root.liveData.active && root.liveData.active.length > 2
+                visible: !!(root.liveData && !root.isStale && root.liveData.multi_model_bar
+                    && root.liveData.active && root.liveData.active.length > 2)
                 text: root.liveData && root.liveData.active
                     ? "+" + (root.liveData.active.length - 2)
                     : ""
@@ -189,11 +189,11 @@ PlasmoidItem {
             }
 
             PlasmaComponents.Label {
-                visible: !root.isStale && root.liveData && root.liveData.verdict_detail !== ""
+                visible: !!(!root.isStale && root.liveData && root.liveData.verdict_detail)
                 Layout.fillWidth: true
                 text: root.liveData ? root.liveData.verdict_detail : ""
                 color: Kirigami.Theme.disabledTextColor
-                font.pixelSize: 11.5
+                font.pixelSize: 11
                 wrapMode: Text.WordWrap
             }
 
@@ -209,8 +209,8 @@ PlasmoidItem {
                     spacing: 8
 
                     Item {
-                        width: 18
-                        height: 18
+                        Layout.preferredWidth: 18
+                        Layout.preferredHeight: 18
                         PlasmaComponents.Label {
                             anchors.centerIn: parent
                             text: modelData.glyph || "●"
@@ -219,7 +219,7 @@ PlasmoidItem {
                             font.bold: true
                         }
                         Rectangle {
-                            visible: modelData.active && modelData.health_color !== ""
+                            visible: !!(modelData.active && modelData.health_color)
                             width: 7
                             height: 7
                             radius: 3.5
@@ -257,19 +257,19 @@ PlasmoidItem {
 
             // Burn & 5h block summary
             PlasmaComponents.Label {
-                visible: !root.isStale && root.liveData && root.liveData.burn30_line !== ""
+                visible: !!(!root.isStale && root.liveData && root.liveData.burn30_line)
                 Layout.fillWidth: true
                 text: root.liveData ? root.liveData.burn30_line : ""
                 color: Kirigami.Theme.disabledTextColor
-                font.pixelSize: 11.5
+                font.pixelSize: 11
             }
 
             PlasmaComponents.Label {
-                visible: !root.isStale && root.liveData && root.liveData.block_line !== ""
+                visible: !!(!root.isStale && root.liveData && root.liveData.block_line)
                 Layout.fillWidth: true
                 text: root.liveData ? root.liveData.block_line : ""
                 color: Kirigami.Theme.disabledTextColor
-                font.pixelSize: 11.5
+                font.pixelSize: 11
                 wrapMode: Text.WordWrap
             }
 
