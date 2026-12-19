@@ -2,6 +2,9 @@ use std::path::PathBuf;
 
 const METADATA_JSON: &str = include_str!("../assets/plasma/metadata.json");
 const MAIN_QML: &str = include_str!("../assets/plasma/contents/ui/main.qml");
+const CONFIG_GENERAL_QML: &str = include_str!("../assets/plasma/contents/ui/configGeneral.qml");
+const CONFIG_QML: &str = include_str!("../assets/plasma/contents/config/config.qml");
+const MAIN_XML: &str = include_str!("../assets/plasma/contents/config/main.xml");
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
 pub enum PlasmaAction {
@@ -25,12 +28,21 @@ pub fn run_plasma(action: PlasmaAction) -> Result<(), String> {
     match action {
         PlasmaAction::Install => {
             let ui_dir = dir.join("contents").join("ui");
+            let cfg_dir = dir.join("contents").join("config");
             std::fs::create_dir_all(&ui_dir)
-                .map_err(|e| format!("create plasmoid directory: {e}"))?;
+                .map_err(|e| format!("create plasmoid ui directory: {e}"))?;
+            std::fs::create_dir_all(&cfg_dir)
+                .map_err(|e| format!("create plasmoid config directory: {e}"))?;
             std::fs::write(dir.join("metadata.json"), METADATA_JSON)
                 .map_err(|e| format!("write metadata.json: {e}"))?;
             std::fs::write(ui_dir.join("main.qml"), MAIN_QML)
                 .map_err(|e| format!("write main.qml: {e}"))?;
+            std::fs::write(ui_dir.join("configGeneral.qml"), CONFIG_GENERAL_QML)
+                .map_err(|e| format!("write configGeneral.qml: {e}"))?;
+            std::fs::write(cfg_dir.join("config.qml"), CONFIG_QML)
+                .map_err(|e| format!("write config.qml: {e}"))?;
+            std::fs::write(cfg_dir.join("main.xml"), MAIN_XML)
+                .map_err(|e| format!("write main.xml: {e}"))?;
             println!("Installed KDE Plasma 6 panel widget to: {}", dir.display());
             println!("\nNext steps in KDE Plasma:");
             println!("  1. Right-click your KDE panel -> Add Widgets...");
@@ -52,7 +64,22 @@ pub fn run_plasma(action: PlasmaAction) -> Result<(), String> {
         }
         PlasmaAction::Status => {
             let installed = dir.join("metadata.json").is_file()
-                && dir.join("contents").join("ui").join("main.qml").is_file();
+                && dir.join("contents").join("ui").join("main.qml").is_file()
+                && dir
+                    .join("contents")
+                    .join("ui")
+                    .join("configGeneral.qml")
+                    .is_file()
+                && dir
+                    .join("contents")
+                    .join("config")
+                    .join("config.qml")
+                    .is_file()
+                && dir
+                    .join("contents")
+                    .join("config")
+                    .join("main.xml")
+                    .is_file();
             let live_json = crate::db::state_dir().join("live.json");
             let has_live = live_json.is_file();
             println!(

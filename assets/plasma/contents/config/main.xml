@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0
+      http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+  <kcfgfile name=""/>
+
+  <group name="General">
+    <entry name="compactFontSize" type="Int">
+      <label>Font size in pixels for the compact panel bar</label>
+      <default>13</default>
+    </entry>
+    <entry name="maxBarModels" type="Int">
+      <label>Maximum active models shown side-by-side in the compact panel bar</label>
+      <default>2</default>
+    </entry>
+    <entry name="showIdleLabel" type="Bool">
+      <label>Show idle text beside the lightning icon when no agent is active</label>
+      <default>true</default>
+    </entry>
+    <entry name="pollIntervalMs" type="Int">
+      <label>Refresh interval in milliseconds for polling live.json</label>
+      <default>2000</default>
+    </entry>
+  </group>
+</kcfg>

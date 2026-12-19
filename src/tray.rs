@@ -1319,6 +1319,10 @@ pub fn run_tray(poll_secs_override: Option<u64>, no_tray: bool) {
             let mut w = bg_baselines.write().unwrap();
             *w = computed;
         }
+        // Ensure offline HTML reports exist & stay fresh for Plasma widget clicks
+        if is_report_stale(&report_dir().join("compare.html")) {
+            regenerate_reports();
+        }
         let mut last_baseline = Instant::now();
         let cfg_path = crate::config::config_path();
         let mut last_cfg_mtime = std::fs::metadata(&cfg_path).and_then(|m| m.modified()).ok();
@@ -1330,6 +1334,7 @@ pub fn run_tray(poll_secs_override: Option<u64>, no_tray: bool) {
                     let mut w = bg_baselines.write().unwrap();
                     *w = computed;
                 }
+                regenerate_reports();
                 last_baseline = Instant::now();
             }
 

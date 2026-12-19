@@ -11,6 +11,10 @@ PlasmoidItem {
     property bool isStale: true
 
     readonly property string liveJsonUrl: "http://127.0.0.1:47621/live.json"
+    readonly property int compactFontSize: Math.max(10, Math.min(20, Math.round(Plasmoid.configuration.compactFontSize || 13)))
+    readonly property int maxBarModels: Math.max(1, Math.min(3, Math.round(Plasmoid.configuration.maxBarModels || 2)))
+    readonly property bool showIdleLabel: Plasmoid.configuration.showIdleLabel !== false
+    readonly property int pollIntervalMs: Math.max(1000, Math.min(10000, Math.round(Plasmoid.configuration.pollIntervalMs || 2000)))
 
     function refreshLive() {
         var xhr = new XMLHttpRequest();
@@ -37,7 +41,7 @@ PlasmoidItem {
     Component.onCompleted: refreshLive()
 
     Timer {
-        interval: 2000
+        interval: root.pollIntervalMs
         running: true
         repeat: true
         onTriggered: root.refreshLive()
@@ -75,20 +79,21 @@ PlasmoidItem {
                 PlasmaComponents.Label {
                     text: "⚡"
                     color: root.isStale ? Kirigami.Theme.disabledTextColor : "#14b8a6"
-                    font.pixelSize: 13
+                    font.pixelSize: root.compactFontSize
                     font.bold: true
                 }
                 PlasmaComponents.Label {
+                    visible: root.isStale || root.showIdleLabel
                     text: root.isStale ? "offline" : "idle"
                     color: Kirigami.Theme.disabledTextColor
-                    font.pixelSize: 12
+                    font.pixelSize: Math.max(10, root.compactFontSize - 1)
                 }
             }
 
-            // Active providers (top 2 side-by-side + optional +N overflow)
+            // Active providers (top N side-by-side + optional +N overflow)
             Repeater {
                 model: (root.liveData && !root.isStale && root.liveData.active)
-                    ? root.liveData.active.slice(0, root.liveData.multi_model_bar ? 2 : 1)
+                    ? root.liveData.active.slice(0, root.liveData.multi_model_bar ? root.maxBarModels : 1)
                     : []
 
                 RowLayout {
@@ -100,7 +105,7 @@ PlasmoidItem {
                     Rectangle {
                         visible: index > 0
                         Layout.preferredWidth: 1
-                        Layout.preferredHeight: 12
+                        Layout.preferredHeight: Math.max(10, root.compactFontSize - 1)
                         color: Kirigami.Theme.textColor
                         opacity: 0.25
                         Layout.rightMargin: 2
@@ -108,15 +113,15 @@ PlasmoidItem {
 
                     // Colored brand glyph + bottom-right health dot
                     Item {
-                        Layout.preferredWidth: 18
-                        Layout.preferredHeight: 18
+                        Layout.preferredWidth: root.compactFontSize + 5
+                        Layout.preferredHeight: root.compactFontSize + 5
                         PlasmaComponents.Label {
                             anchors.centerIn: parent
                             text: modelData.glyph || "●"
                             color: (root.liveData && root.liveData.colorful_icons)
                                 ? (modelData.accent || Kirigami.Theme.textColor)
                                 : Kirigami.Theme.textColor
-                            font.pixelSize: 14
+                            font.pixelSize: root.compactFontSize + 1
                             font.bold: true
                         }
                         Rectangle {
@@ -138,22 +143,22 @@ PlasmoidItem {
                             ? String(modelData.tps)
                             : "–"
                         color: Kirigami.Theme.textColor
-                        font.pixelSize: 13
+                        font.pixelSize: root.compactFontSize
                         font.weight: Font.DemiBold
                         font.family: Kirigami.Theme.defaultFont.family
                     }
                 }
             }
 
-            // Overflow indicator (+N) if 3+ models are active simultaneously
+            // Overflow indicator (+N) if more models are active than maxBarModels
             PlasmaComponents.Label {
                 visible: !!(root.liveData && !root.isStale && root.liveData.multi_model_bar
-                    && root.liveData.active && root.liveData.active.length > 2)
+                    && root.liveData.active && root.liveData.active.length > root.maxBarModels)
                 text: root.liveData && root.liveData.active
-                    ? "+" + (root.liveData.active.length - 2)
+                    ? "+" + (root.liveData.active.length - root.maxBarModels)
                     : ""
                 color: Kirigami.Theme.disabledTextColor
-                font.pixelSize: 11
+                font.pixelSize: Math.max(10, root.compactFontSize - 2)
                 font.bold: true
             }
         }

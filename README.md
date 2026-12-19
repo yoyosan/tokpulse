@@ -25,9 +25,14 @@
 curl -fsSL https://raw.githubusercontent.com/yoyosan/tokpulse/main/install.sh | bash
 ```
 
-**macOS / Linux (Homebrew formula):**
+**macOS / Linux (Homebrew tap):**
 ```bash
-brew install https://raw.githubusercontent.com/yoyosan/tokpulse/main/Formula/tokpulse.rb
+brew install yoyosan/tap/tokpulse
+```
+
+**Arch / CachyOS (`PKGBUILD` in [`packaging/aur/tokpulse-bin`](packaging/aur/tokpulse-bin)):**
+```bash
+git clone https://github.com/yoyosan/tokpulse.git && cd tokpulse/packaging/aur/tokpulse-bin && makepkg -si
 ```
 
 **Windows:** Download `tokpulse-v*-x86_64-pc-windows-msvc.zip` from [GitHub Releases](https://github.com/yoyosan/tokpulse/releases/latest), extract `tokpulse.exe`, and add it to your `PATH`.
@@ -96,10 +101,14 @@ tokpulse watch --waybar --once
 
 ### 3. Linux Desktop Setup (KDE Plasma 6, Waybar & Other DEs)
 
-- **KDE Plasma 6 (Horizontal Panel Bar `✦ 65 | K 47`):**
+<p>
+  <img src="docs/screenshots/kde-plasma-panel.png" alt="TokPulse native KDE Plasma 6 panel widget showing two active models side-by-side" height="36" />
+</p>
+
+- **KDE Plasma 6 (Horizontal Panel Bar `K 30 | ✦ 91`):**
   1. Start the background daemon at login: `tokpulse autostart install` (sets up `systemctl --user` `tokpulse.service`).
   2. Install the native Plasma 6 widget: `tokpulse plasma install`.
-  3. Right-click your KDE panel → **Add Widgets…** → search **"TokPulse"** → drag it onto your panel. Click any active/idle provider in the popup to open its offline HTML report.
+  3. Right-click your KDE panel → **Add Widgets…** → search **"TokPulse"** → drag it onto your panel. Click any provider in the popup to open its auto-refreshed offline HTML report, or right-click the widget → **Configure TokPulse…** to customize panel font size, max concurrent models (1–3), idle label, and refresh interval.
   4. *(Optional)* Once the Plasma widget is active, click **Hide System Tray Icon** directly from the systray menu (or toggle **Show System Tray Icon** off in Settings / run `tokpulse tray --no-tray`) to remove the duplicate tray icon completely. The daemon keeps feeding the Plasma widget and OS alerts, and you can re-open Settings anytime with `tokpulse settings`.
 - **Other Linux Desktops (GNOME, XFCE, Cinnamon, etc.):**
   - Run `tokpulse autostart install` (uses native `StatusNotifierItem` / `ksni` with hover tooltips). Open **Settings…** (`Ctrl+,`) and enable **Systray Icon TPS Digits (Linux / Windows)** to render smooth anti-aliased live TPS inside the square tray icon.
