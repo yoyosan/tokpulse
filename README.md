@@ -60,6 +60,11 @@ tokpulse autostart install
 tokpulse autostart status
 tokpulse autostart uninstall
 
+# Install native KDE Plasma 6 panel widget (full "✦ 65 | K 47" horizontal bar on Linux/KDE)
+tokpulse plasma install
+tokpulse plasma status
+tokpulse plasma uninstall
+
 # Generate offline HTML dashboards + unified comparison & open in browser
 tokpulse report --open
 
@@ -89,7 +94,7 @@ TokPulse runs as a **single ~3 MB Rust binary** (zero Python, Node, or Electron)
 ### 1. Live Token Throughput & Native Menu Bar (`tokpulse tray`)
 - **Live output speed (`tok/s`), pure decode speed, effective wall-clock speed (`eff`), and visible `chars/s`** across concurrent coding sessions.
 - **Multi-model side-by-side bar** when 2+ agents run simultaneously (top 2 Retina brand icons & speeds + `+N` overflow so it never hides behind a MacBook notch).
-- **Colorful or monochrome** Retina icons with a **bottom-right health status dot** in both the menu bar and dropdown, live speed digits rendered directly inside the tray icon on **Linux (KDE Plasma / Wayland) & Windows**, and rock-solid open menus (updates defer while you browse).
+- **Colorful or monochrome** Retina icons with a **bottom-right health status dot** in both the menu bar and dropdown, a native **KDE Plasma 6 panel widget (`tokpulse plasma install`)** for full horizontal multi-model display on Linux/KDE, and rock-solid open menus (updates defer while you browse).
 - **Built-in Settings UI (`⌘,` / `Ctrl+,`)** over a loopback-only `127.0.0.1` CSPRNG session token: **Tracked Providers** toggles (defaults to **Claude Code, Gemini, and Codex / ChatGPT**; toggle any of the 7 providers live), **System / Light / Dark** theme, **Colorful / Monochrome** icons, **Health Badge**, **Menu Bar Format**, **Multi-Model Bar**, **5-Hour Rolling Block**, **Smart OS Notifications**, **SQLite Warehouse (Export CSV / Vacuum)**, and **Custom Pricing (`pricing.toml`)**.
 
 ### 2. Prompt Processing & KV-Cache Telemetry

@@ -7,6 +7,7 @@ mod live;
 mod macos_menu;
 mod model;
 mod notify;
+mod plasma;
 mod pricing;
 mod providers;
 mod report;
@@ -74,6 +75,11 @@ enum Commands {
     Autostart {
         #[arg(value_enum)]
         action: AutostartAction,
+    },
+    /// Install, uninstall, or check the native KDE Plasma 6 panel widget (Plasmoid)
+    Plasma {
+        #[arg(value_enum)]
+        action: plasma::PlasmaAction,
     },
     /// Show active 5-hour rolling session blocks, reset timers & KV-cache savings
     Blocks,
@@ -202,6 +208,12 @@ fn main() {
         }
         Commands::Autostart { action } => {
             if let Err(e) = autostart::run_autostart(action) {
+                eprintln!("error: {e}");
+                std::process::exit(1);
+            }
+        }
+        Commands::Plasma { action } => {
+            if let Err(e) = plasma::run_plasma(action) {
                 eprintln!("error: {e}");
                 std::process::exit(1);
             }

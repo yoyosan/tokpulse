@@ -315,156 +315,29 @@ fn render_menu_icon(
 }
 
 /// Renders the menu bar icon — either a single 32×32 brand icon (with health badge),
-/// 5x7 crisp bitmap font for digits `0`-`9` and `+` (used to render live TPS directly
-/// inside the 64x64 square tray icon on Linux/KDE & Windows where OS trays ignore text labels).
+/// Renders a clean, crisp 64×64 square tray icon (single active brand glyph + health dot,
+/// or idle waveform) for Linux & Windows system trays where text is shown by the panel widget.
 #[cfg(any(not(target_os = "macos"), test))]
-fn glyph_5x7(ch: char) -> [u8; 7] {
-    match ch {
-        '0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
-        '1' => [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
-        '2' => [0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F],
-        '3' => [0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E],
-        '4' => [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
-        '5' => [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
-        '6' => [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
-        '7' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
-        '8' => [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
-        '9' => [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
-        '+' => [0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00],
-        _ => [0x00; 7],
-    }
-}
-
-/// Renders a high-contrast 64x64 square icon with the brand glyph(s) + health dot in the top
-/// half and crisp live TPS digits in a rounded pill in the bottom half (for Linux/KDE & Windows).
-#[cfg(any(not(target_os = "macos"), test))]
-fn render_square_speed_icon_rgba(snap: &LiveSnapshot, cfg: &TokPulseConfig) -> (Vec<u8>, u32, u32) {
+fn render_square_icon_rgba(snap: &LiveSnapshot, cfg: &TokPulseConfig) -> (Vec<u8>, u32, u32) {
     const N: usize = 64;
     let mut rgba = vec![0u8; N * N * 4];
     let active = snap.active_providers();
-
-    let Some(primary) = active.first() else {
-        draw_brand_glyph(&mut rgba, N, 0, 0, N, None, None, cfg);
-        return (rgba, N as u32, N as u32);
-    };
-
-    // Top half: 1 centered brand glyph (32x32) or 2 side-by-side glyphs (30x30 each)
-    if cfg.multi_model_bar && active.len() >= 2 {
-        draw_brand_glyph(
-            &mut rgba,
-            N,
-            1,
-            1,
-            30,
-            Some(active[0].id),
-            health_of(active[0]),
-            cfg,
-        );
-        draw_brand_glyph(
-            &mut rgba,
-            N,
-            33,
-            1,
-            30,
-            Some(active[1].id),
-            health_of(active[1]),
-            cfg,
-        );
+    let (prov, hl) = if let Some(st) = active.first() {
+        (Some(st.id), health_of(st))
     } else {
-        draw_brand_glyph(
-            &mut rgba,
-            N,
-            16,
-            0,
-            32,
-            Some(primary.id),
-            health_of(primary),
-            cfg,
-        );
-    }
-
-    // Bottom half: rounded dark pill + crisp white speed digits (e.g. "47", "118")
-    let speed = primary
-        .win5_tps
-        .or(primary.last_tps)
-        .map(|v| format!("{}", (v.round() as u64).min(999)))
-        .unwrap_or_default();
-
-    if !speed.is_empty() {
-        let pill_y0 = 33usize;
-        let pill_y1 = 63usize;
-        let pill_x0 = 2usize;
-        let pill_x1 = 62usize;
-        let rad = 7.0_f32;
-        for py in pill_y0..pill_y1 {
-            for px in pill_x0..pill_x1 {
-                let fx = px as f32;
-                let fy = py as f32;
-                let cx = fx.clamp(pill_x0 as f32 + rad, pill_x1 as f32 - 1.0 - rad);
-                let cy = fy.clamp(pill_y0 as f32 + rad, pill_y1 as f32 - 1.0 - rad);
-                let dist = ((fx - cx).powi(2) + (fy - cy).powi(2)).sqrt();
-                if dist <= rad {
-                    let idx = (py * N + px) * 4;
-                    let is_border = dist > rad - 1.3;
-                    if is_border {
-                        rgba[idx] = 90;
-                        rgba[idx + 1] = 95;
-                        rgba[idx + 2] = 110;
-                        rgba[idx + 3] = 220;
-                    } else {
-                        rgba[idx] = 18;
-                        rgba[idx + 1] = 20;
-                        rgba[idx + 2] = 26;
-                        rgba[idx + 3] = 238;
-                    }
-                }
-            }
-        }
-
-        let chars: Vec<char> = speed.chars().collect();
-        let scale = 3usize;
-        let gap = if chars.len() <= 2 { 4usize } else { 2usize };
-        let gw = 5 * scale;
-        let gh = 7 * scale;
-        let total_w = chars.len() * gw + chars.len().saturating_sub(1) * gap;
-        let start_x = (N.saturating_sub(total_w)) / 2;
-        let start_y = pill_y0 + ((pill_y1 - pill_y0).saturating_sub(gh)) / 2;
-
-        for (ci, ch) in chars.iter().enumerate() {
-            let bits = glyph_5x7(*ch);
-            let ox = start_x + ci * (gw + gap);
-            for (row, &row_bits) in bits.iter().enumerate() {
-                for col in 0..5usize {
-                    if (row_bits & (1 << (4 - col))) != 0 {
-                        for sy in 0..scale {
-                            for sx in 0..scale {
-                                let px = ox + col * scale + sx;
-                                let py = start_y + row * scale + sy;
-                                if px < N && py < N {
-                                    let idx = (py * N + px) * 4;
-                                    rgba[idx] = 255;
-                                    rgba[idx + 1] = 255;
-                                    rgba[idx + 2] = 255;
-                                    rgba[idx + 3] = 255;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
+        (None, None)
+    };
+    draw_brand_glyph(&mut rgba, N, 0, 0, N, prov, hl, cfg);
     (rgba, N as u32, N as u32)
 }
 
 /// Renders the system tray icon:
 /// - macOS: 32×32 single glyph or 68×32 dual glyph (paired with native menu bar text).
-/// - Linux & Windows: 64×64 square icon with live TPS digits rendered directly on the icon.
+/// - Linux & Windows: clean 64×64 square brand icon + health dot (pair with `tokpulse plasma install` on KDE).
 fn render_tray_icon(snap: &LiveSnapshot, cfg: &TokPulseConfig) -> TrayIconImg {
     #[cfg(not(target_os = "macos"))]
     {
-        let (rgba, w, h) = render_square_speed_icon_rgba(snap, cfg);
+        let (rgba, w, h) = render_square_icon_rgba(snap, cfg);
         TrayIconImg::from_rgba(rgba, w, h).expect("valid 64x64 tray icon")
     }
 
@@ -1007,6 +880,7 @@ fn apply_tray_state(
     cfg: &TokPulseConfig,
     refreshing: bool,
 ) {
+    snap.write_live_json(cfg);
     let filtered = snap.filtered_for(cfg);
     let desired: Vec<ProviderId> = filtered.providers.iter().map(|p| p.id).collect();
     #[cfg(target_os = "linux")]
@@ -1085,6 +959,7 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
         let b = baselines.read().unwrap();
         collect_live_snapshot(&b)
     };
+    initial_snap.write_live_json(&initial_cfg);
 
     let initial_filtered = initial_snap.filtered_for(&initial_cfg);
     let (initial_menu, mut menu_handles) = MenuHandles::build(&initial_snap, &initial_cfg);
@@ -1303,19 +1178,15 @@ mod tests {
                 providers: vec![],
             },
         };
-        let (rgba, w, h) = render_square_speed_icon_rgba(&snap, &cfg);
+        let (rgba, w, h) = render_square_icon_rgba(&snap, &cfg);
         assert_eq!((w, h), (64, 64));
         assert_eq!(rgba.len(), 64 * 64 * 4);
-        // Verify bottom half has non-transparent white digit pixels
-        let bottom_white = rgba[(33 * 64 * 4)..]
+        let non_empty = rgba
             .as_chunks::<4>()
             .0
             .iter()
-            .filter(|px| px[0] == 255 && px[1] == 255 && px[2] == 255 && px[3] == 255)
+            .filter(|px| px[3] > 0)
             .count();
-        assert!(
-            bottom_white > 100,
-            "expected crisp white TPS digits in lower half"
-        );
+        assert!(non_empty > 200, "expected crisp non-empty 64x64 brand icon");
     }
 }

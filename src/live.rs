@@ -55,6 +55,123 @@ pub struct LiveSnapshot {
 }
 
 impl LiveSnapshot {
+    /// Writes a compact, atomic `~/.tokpulse/live.json` snapshot for external widgets
+    /// (such as the native KDE Plasma 6 panel widget) with zero extra polling cost.
+    pub fn write_live_json(&self, cfg: &TokPulseConfig) {
+        let filtered = self.filtered_for(cfg);
+        let active = filtered.active_providers();
+        let health_color = |p: &ProviderLiveState| -> &'static str {
+            if !p.active {
+                return "";
+            }
+            match p
+                .diagnosis
+                .as_ref()
+                .map(|d| d.category)
+                .unwrap_or("healthy")
+            {
+                "model_slow" => "#ef4444",
+                "tools_harness" => "#eab308",
+                "cache_miss_prefill" | "provider_queue" => "#f97316",
+                "thinking_heavy" => "#a855f7",
+                _ => "#22c55e",
+            }
+        };
+        let to_json = |p: &ProviderLiveState| {
+            let tps = p.win5_tps.or(p.last_tps).map(|v| v.round() as u64);
+            serde_json::json!({
+                "slug": p.id.slug(),
+                "name": p.id.display_name(),
+                "glyph": p.id.glyph(),
+                "accent": p.id.accent(),
+                "active": p.active,
+                "tps": tps,
+                "eff": p.win5_eff.map(|v| v.round() as u64),
+                "base_7d": p.base_7d.map(|v| v.round() as u64),
+                "prompt_kps": p.prompt_tps_med.map(|v| (v / 1e3).round() as u64),
+                "health_color": health_color(p),
+                "badge": p.diagnosis.as_ref().map(|d| d.badge).unwrap_or(""),
+                "headline": p.diagnosis.as_ref().map(|d| d.headline.as_str()).unwrap_or(""),
+                "detail": p.diagnosis.as_ref().map(|d| d.detail.as_str()).unwrap_or(""),
+            })
+        };
+
+        let verdict = active
+            .iter()
+            .find(|p| p.diagnosis.as_ref().map(|d| d.category) == Some("model_slow"))
+            .or_else(|| {
+                active.iter().find(|p| {
+                    matches!(
+                        p.diagnosis.as_ref().map(|d| d.category),
+                        Some("cache_miss_prefill" | "provider_queue" | "tools_harness")
+                    )
+                })
+            })
+            .or_else(|| active.first())
+            .and_then(|p| p.diagnosis.as_ref());
+
+        let ov = &self.block_overview;
+        let block_line = if !cfg.show_5h_block {
+            String::new()
+        } else if ov.total_tokens == 0 {
+            "5h block: no recent activity".to_string()
+        } else {
+            let reset = ov
+                .min_resets_in_secs
+                .map(|s| {
+                    let m = (s / 60.0).round() as u64;
+                    if m >= 60 {
+                        format!(" · resets {}h {:02}m", m / 60, m % 60)
+                    } else {
+                        format!(" · resets {m}m")
+                    }
+                })
+                .unwrap_or_default();
+            format!(
+                "5h block: {} tok · ${:.2} (saved ${:.2} cache){}",
+                fmt_tokens(ov.total_tokens),
+                ov.total_cost_usd,
+                ov.total_cache_saved_usd,
+                reset
+            )
+        };
+
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let compare_path = db::state_dir().join("reports").join("compare.html");
+
+        let payload = serde_json::json!({
+            "updated_at": now,
+            "multi_model_bar": cfg.multi_model_bar,
+            "colorful_icons": cfg.colorful_icons,
+            "show_health_badge": cfg.show_health_badge,
+            "bar_title": filtered.bar_title_for(cfg),
+            "verdict_badge": verdict.map(|d| d.badge).unwrap_or("⚡"),
+            "verdict_headline": verdict.map(|d| d.headline.as_str()).unwrap_or("All agents idle (last 5 min)"),
+            "verdict_detail": verdict.map(|d| d.detail.as_str()).unwrap_or(""),
+            "burn30_line": format!("30m burn: {} tok (~${:.2})", fmt_tokens(filtered.total_burn30_tokens), filtered.total_burn30_usd),
+            "block_line": block_line,
+            "compare_url": format!("file://{}", compare_path.display()),
+            "active": active.iter().map(|p| to_json(p)).collect::<Vec<_>>(),
+            "providers": filtered.providers.iter().map(to_json).collect::<Vec<_>>(),
+        });
+
+        let out = db::state_dir().join("live.json");
+        let tmp = out.with_extension(format!("json.tmp.{}", std::process::id()));
+        if let Ok(s) = serde_json::to_string(&payload) {
+            if std::fs::write(&tmp, s).is_ok() {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+                }
+                let _ = std::fs::rename(&tmp, &out);
+            }
+        }
+    }
+
     pub fn active_state(&self) -> Option<&ProviderLiveState> {
         let id = self.active_provider?;
         self.providers.iter().find(|p| p.id == id)
