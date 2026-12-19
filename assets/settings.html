@@ -182,6 +182,13 @@
       </div>
       <div class="row">
         <div>
+          <div class="label">Show System Tray Icon</div>
+          <div class="desc">Turn off to run headless for the KDE Plasma widget or Waybar (re-open Settings anytime via <code class="mono">tokpulse settings</code>)</div>
+        </div>
+        <input type="checkbox" id="chk-show-tray" onchange="setVal('show_tray_icon', this.checked)" />
+      </div>
+      <div class="row">
+        <div>
           <div class="label">Systray Icon TPS Digits (Linux / Windows)</div>
           <div class="desc">Render live tok/s inside the square tray icon (leave off when using the KDE Plasma widget)</div>
         </div>
@@ -355,6 +362,7 @@
       document.getElementById('icon-color').classList.toggle('active', !!cfg.colorful_icons);
       document.getElementById('icon-mono').classList.toggle('active', !cfg.colorful_icons);
       document.getElementById('chk-health').checked = !!cfg.show_health_badge;
+      document.getElementById('chk-show-tray').checked = cfg.show_tray_icon !== false;
       document.getElementById('chk-tray-tps').checked = !!cfg.tray_icon_tps;
       document.getElementById('chk-multi').checked = !!cfg.multi_model_bar;
       document.getElementById('chk-block').checked = !!cfg.show_5h_block;

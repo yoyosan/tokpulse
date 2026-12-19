@@ -58,7 +58,12 @@ enum Commands {
         /// Optional live polling interval override in seconds (defaults to ~/.tokpulse/config.json)
         #[arg(long)]
         poll_secs: Option<u64>,
+        /// Disable the OS system tray icon (headless daemon mode for KDE Plasma widget / Waybar)
+        #[arg(long)]
+        no_tray: bool,
     },
+    /// Open the local live Settings UI in your browser (useful when the systray icon is disabled)
+    Settings,
     /// Live terminal monitor (or Waybar JSON output)
     Watch {
         /// Refresh interval in seconds (default: 2)
@@ -196,8 +201,24 @@ fn main() {
                 let _ = open::that(dir.join("compare.html"));
             }
         }
-        Commands::Tray { poll_secs } => {
-            tray::run_tray(poll_secs);
+        Commands::Tray { poll_secs, no_tray } => {
+            tray::run_tray(poll_secs, no_tray);
+        }
+        Commands::Settings => {
+            let cfg = std::sync::Arc::new(std::sync::RwLock::new(config::load_config()));
+            let Some(url) = settings::spawn_settings_server(cfg, |_| {}) else {
+                eprintln!("error: failed to start local settings server");
+                std::process::exit(1);
+            };
+            println!("Opened TokPulse Settings: {url}");
+            println!(
+                "Changes save to ~/.tokpulse/config.json and apply live to any running daemon."
+            );
+            println!("Press Ctrl+C to close.");
+            let _ = open::that(&url);
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(3600));
+            }
         }
         Commands::Watch {
             interval,

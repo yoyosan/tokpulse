@@ -57,8 +57,12 @@ The single ~3 MB binary is at `./target/release/tokpulse`.
 ### 2. Commands
 
 ```bash
-# Run the native system tray / menu bar daemon
+# Run the native system tray / menu bar daemon (or --no-tray for headless Plasma/Waybar mode)
 tokpulse tray
+tokpulse tray --no-tray
+
+# Open the live Settings UI in your browser (works even when the systray icon is disabled)
+tokpulse settings
 
 # Install login autostart (macOS LaunchAgent / Linux systemd --user / Windows Startup)
 tokpulse autostart install
@@ -96,7 +100,7 @@ tokpulse watch --waybar --once
   1. Start the background daemon at login: `tokpulse autostart install` (sets up `systemctl --user` `tokpulse.service`).
   2. Install the native Plasma 6 widget: `tokpulse plasma install`.
   3. Right-click your KDE panel → **Add Widgets…** → search **"TokPulse"** → drag it onto your panel. Click any active/idle provider in the popup to open its offline HTML report.
-  4. *(Optional)* To avoid a duplicate systray icon alongside the panel widget, right-click the System Tray `^` arrow → **Configure System Tray…** → **Entries** → set **TokPulse** to **Always hidden** (`Settings…` and `Quit` stay one click away in the drawer).
+  4. *(Optional)* To remove the duplicate systray icon completely, open **Settings…** (`Ctrl+,` or `tokpulse settings`) and turn off **Show System Tray Icon** (or run `tokpulse tray --no-tray`). The daemon keeps feeding the Plasma widget and OS alerts, and you can re-open Settings anytime with `tokpulse settings`.
 - **Other Linux Desktops (GNOME, XFCE, Cinnamon, etc.):**
   - Run `tokpulse autostart install` (uses native `StatusNotifierItem` / `ksni` with hover tooltips). Open **Settings…** (`Ctrl+,`) and enable **Systray Icon TPS Digits (Linux / Windows)** to render smooth anti-aliased live TPS inside the square tray icon.
 - **Hyprland / Sway (Waybar):**
@@ -112,7 +116,7 @@ TokPulse runs as a **single ~3 MB Rust binary** (zero Python, Node, or Electron)
 - **Live output speed (`tok/s`), pure decode speed, effective wall-clock speed (`eff`), and visible `chars/s`** across concurrent coding sessions.
 - **Multi-model side-by-side bar** when 2+ agents run simultaneously (top 2 Retina brand icons & speeds + `+N` overflow so it never hides behind a MacBook notch).
 - **Colorful or monochrome** Retina icons with a **bottom-right health status dot** in both the menu bar and dropdown, a native **KDE Plasma 6 panel widget (`tokpulse plasma install`)** with horizontal multi-model display, live 5m TTFT/cache/context telemetry, and clickable per-provider HTML reports, native Linux `StatusNotifierItem` (`ksni`) tray tooltips with an optional **Systray Icon TPS Digits** toggle, and rock-solid open menus (updates defer while you browse).
-- **Built-in Settings UI (`⌘,` / `Ctrl+,`)** over a loopback-only `127.0.0.1` CSPRNG session token: **Tracked Providers** toggles (defaults to **Claude Code, Gemini, and Codex / ChatGPT**; toggle any of the 7 providers live), **System / Light / Dark** theme, **Colorful / Monochrome** icons, **Health Badge**, **Systray Icon TPS Digits**, **Menu Bar Format**, **Multi-Model Bar**, **5-Hour Rolling Block**, **Smart OS Notifications**, **SQLite Warehouse (Export CSV / Vacuum)**, and **Custom Pricing (`pricing.toml`)**.
+- **Built-in Settings UI (`⌘,` / `Ctrl+,` or `tokpulse settings`)** over a loopback-only `127.0.0.1` CSPRNG session token: **Tracked Providers** toggles (defaults to **Claude Code, Gemini, and Codex / ChatGPT**; toggle any of the 7 providers live), **System / Light / Dark** theme, **Colorful / Monochrome** icons, **Health Badge**, **Show System Tray Icon** (headless toggle), **Systray Icon TPS Digits**, **Menu Bar Format**, **Multi-Model Bar**, **5-Hour Rolling Block**, **Smart OS Notifications**, **SQLite Warehouse (Export CSV / Vacuum)**, and **Custom Pricing (`pricing.toml`)**.
 
 ### 2. Prompt Processing & KV-Cache Telemetry
 - **TTFT (Time To First Token):** Median & p90 wait before the first streamed block.
@@ -213,7 +217,7 @@ When a coding session feels slow, TokPulse splits your time into three buckets:
 | `⌘,` / `Ctrl+,` | Open live Settings UI |
 | `⌘Q` / `Ctrl+Q` | Quit TokPulse |
 
-- **Preferences:** `~/.tokpulse/config.json` (`0600` permissions) — `enabled_providers` (defaults to `["claude", "gemini", "codex"]`), `theme` (`system`/`light`/`dark`), `colorful_icons`, `show_health_badge`, `tray_icon_tps` (optional live TPS digits inside the Linux/Windows tray icon, default `false`), `multi_model_bar`, `show_5h_block`, `bar_format` (`clean_tps`/`out_prompt`/`out_eff`), `notify_model_slow`, `notify_cache_bust`, `poll_secs`.
+- **Preferences:** `~/.tokpulse/config.json` (`0600` permissions) — `enabled_providers` (defaults to `["claude", "gemini", "codex"]`), `theme` (`system`/`light`/`dark`), `colorful_icons`, `show_tray_icon` (default `true`; set `false` for headless Plasma/Waybar mode), `show_health_badge`, `tray_icon_tps` (optional live TPS digits inside the Linux/Windows tray icon, default `false`), `multi_model_bar`, `show_5h_block`, `bar_format` (`clean_tps`/`out_prompt`/`out_eff`), `notify_model_slow`, `notify_cache_bust`, `poll_secs`.
 - **Custom Pricing:** `~/.tokpulse/pricing.toml` (`0600` permissions) — override any model's rates or add `$0` local Ollama / vLLM models:
   ```toml
   # "model-pattern" = [input_per_1m, output_per_1m, cache_write_per_1m, cache_read_per_1m]

@@ -24,8 +24,10 @@ fn cli_help_lists_all_subcommands() {
         "summary",
         "report",
         "tray",
+        "settings",
         "watch",
         "autostart",
+        "plasma",
         "blocks",
         "daily",
     ] {

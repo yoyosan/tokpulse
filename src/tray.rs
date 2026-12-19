@@ -1151,6 +1151,64 @@ fn tray_icon_cache_key(filtered: &LiveSnapshot, cfg: &TokPulseConfig) -> String 
     )
 }
 
+struct ActiveTray {
+    icon: TrayIcon,
+    handles: MenuHandles,
+}
+
+fn build_active_tray(snap: &LiveSnapshot, cfg: &TokPulseConfig) -> ActiveTray {
+    let filtered = snap.filtered_for(cfg);
+    let (menu, mut handles) = MenuHandles::build(snap, cfg);
+    let icon_img = render_tray_icon(&filtered, cfg);
+
+    #[allow(unused_mut)]
+    let mut builder = TrayIconBuilder::new()
+        .with_menu(Box::new(menu))
+        .with_tooltip(filtered.tooltip_for(cfg));
+
+    #[cfg(target_os = "macos")]
+    {
+        let use_template =
+            !cfg.colorful_icons && !(cfg.show_health_badge && filtered.active_provider.is_some());
+        builder = if use_template {
+            builder.with_icon_templated(icon_img)
+        } else {
+            builder.with_icon(icon_img)
+        }
+        .with_title(filtered.bar_title_for(cfg));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        builder = builder
+            .with_icon(icon_img)
+            .with_title(format!("TokPulse — {}", filtered.bar_title_for(cfg)));
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "linux")))]
+    {
+        builder = builder.with_icon(icon_img);
+    }
+
+    handles.last_tray_icon_key = tray_icon_cache_key(&filtered, cfg);
+    let icon = builder.build().expect("failed to create system tray icon");
+    ActiveTray { icon, handles }
+}
+
+fn sync_tray_state(
+    active_tray: &mut Option<ActiveTray>,
+    snap: &LiveSnapshot,
+    cfg: &TokPulseConfig,
+    no_tray: bool,
+    refreshing: bool,
+) {
+    snap.write_live_json(cfg);
+    if no_tray || !cfg.show_tray_icon {
+        *active_tray = None;
+        return;
+    }
+    let tray = active_tray.get_or_insert_with(|| build_active_tray(snap, cfg));
+    apply_tray_state(&tray.icon, &mut tray.handles, snap, cfg, refreshing);
+}
+
 fn apply_tray_state(
     tray_icon: &TrayIcon,
     handles: &mut MenuHandles,
@@ -1158,7 +1216,6 @@ fn apply_tray_state(
     cfg: &TokPulseConfig,
     refreshing: bool,
 ) {
-    snap.write_live_json(cfg);
     let filtered = snap.filtered_for(cfg);
     let desired: Vec<ProviderId> = filtered.providers.iter().map(|p| p.id).collect();
 
@@ -1199,7 +1256,7 @@ fn apply_tray_state(
     handles.update(&filtered, cfg, refreshing);
 }
 
-pub fn run_tray(poll_secs_override: Option<u64>) {
+pub fn run_tray(poll_secs_override: Option<u64>, no_tray: bool) {
     #[allow(unused_mut)]
     let mut event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
 
@@ -1233,42 +1290,13 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
     initial_snap.write_live_json(&initial_cfg);
     crate::live::spawn_live_server();
 
-    let initial_filtered = initial_snap.filtered_for(&initial_cfg);
-    let (initial_menu, mut menu_handles) = MenuHandles::build(&initial_snap, &initial_cfg);
-    let icon = render_tray_icon(&initial_filtered, &initial_cfg);
+    let mut active_tray = if !no_tray && initial_cfg.show_tray_icon {
+        Some(build_active_tray(&initial_snap, &initial_cfg))
+    } else {
+        None
+    };
 
-    #[allow(unused_mut)]
-    let mut builder = TrayIconBuilder::new()
-        .with_menu(Box::new(initial_menu))
-        .with_tooltip(initial_filtered.tooltip_for(&initial_cfg));
-
-    #[cfg(target_os = "macos")]
-    {
-        let use_template = !initial_cfg.colorful_icons
-            && !(initial_cfg.show_health_badge && initial_filtered.active_provider.is_some());
-        builder = if use_template {
-            builder.with_icon_templated(icon)
-        } else {
-            builder.with_icon(icon)
-        }
-        .with_title(initial_filtered.bar_title_for(&initial_cfg));
-    }
-    #[cfg(target_os = "linux")]
-    {
-        builder = builder.with_icon(icon).with_title(format!(
-            "TokPulse — {}",
-            initial_filtered.bar_title_for(&initial_cfg)
-        ));
-    }
-    #[cfg(all(not(target_os = "macos"), not(target_os = "linux")))]
-    {
-        builder = builder.with_icon(icon);
-    }
-
-    menu_handles.last_tray_icon_key = tray_icon_cache_key(&initial_filtered, &initial_cfg);
-    let tray_icon: TrayIcon = builder.build().expect("failed to create system tray icon");
-
-    // Background polling thread
+    // Background polling thread (also watches ~/.tokpulse/config.json mtime for live reloads)
     let bg_baselines = Arc::clone(&baselines);
     let bg_cfg = Arc::clone(&cfg_shared);
     let bg_proxy = proxy.clone();
@@ -1279,6 +1307,8 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
             *w = computed;
         }
         let mut last_baseline = Instant::now();
+        let cfg_path = crate::config::config_path();
+        let mut last_cfg_mtime = std::fs::metadata(&cfg_path).and_then(|m| m.modified()).ok();
 
         loop {
             if last_baseline.elapsed() >= Duration::from_secs(900) {
@@ -1288,6 +1318,25 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
                     *w = computed;
                 }
                 last_baseline = Instant::now();
+            }
+
+            let cur_mtime = std::fs::metadata(&cfg_path).and_then(|m| m.modified()).ok();
+            if cur_mtime.is_some() && cur_mtime != last_cfg_mtime {
+                last_cfg_mtime = cur_mtime;
+                let mut reloaded = load_config();
+                if let Some(p) = poll_secs_override {
+                    reloaded.poll_secs = p.clamp(1, 30);
+                }
+                {
+                    let mut w = bg_cfg.write().unwrap();
+                    *w = reloaded.clone();
+                }
+                if bg_proxy
+                    .send_event(UserEvent::ConfigChanged(reloaded))
+                    .is_err()
+                {
+                    break;
+                }
             }
 
             let snap = {
@@ -1311,7 +1360,7 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
         *control_flow = ControlFlow::Wait;
 
         #[cfg(target_os = "macos")]
-        let menu_open = crate::macos_menu::is_menu_tracking();
+        let menu_open = active_tray.is_some() && crate::macos_menu::is_menu_tracking();
         #[cfg(not(target_os = "macos"))]
         let menu_open = false;
 
@@ -1322,11 +1371,11 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
                 if menu_open {
                     pending_ui_update = true;
                 } else {
-                    apply_tray_state(
-                        &tray_icon,
-                        &mut menu_handles,
+                    sync_tray_state(
+                        &mut active_tray,
                         &latest_snap,
                         &cfg,
+                        no_tray,
                         refreshing.load(Ordering::Relaxed),
                     );
                     pending_ui_update = false;
@@ -1337,11 +1386,11 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
                 if menu_open {
                     pending_ui_update = true;
                 } else {
-                    apply_tray_state(
-                        &tray_icon,
-                        &mut menu_handles,
+                    sync_tray_state(
+                        &mut active_tray,
                         &latest_snap,
                         &cfg,
+                        no_tray,
                         refreshing.load(Ordering::Relaxed),
                     );
                     pending_ui_update = false;
@@ -1349,11 +1398,11 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
             }
             Event::MainEventsCleared => {
                 if pending_ui_update && !menu_open {
-                    apply_tray_state(
-                        &tray_icon,
-                        &mut menu_handles,
+                    sync_tray_state(
+                        &mut active_tray,
                         &latest_snap,
                         &cfg,
+                        no_tray,
                         refreshing.load(Ordering::Relaxed),
                     );
                     pending_ui_update = false;
@@ -1393,7 +1442,7 @@ pub fn run_tray(poll_secs_override: Option<u64>) {
                         let _ = open::that(&p);
                     });
                 } else if id == ID_REFRESH_ALL && !refreshing.swap(true, Ordering::Relaxed) {
-                    apply_tray_state(&tray_icon, &mut menu_handles, &latest_snap, &cfg, true);
+                    sync_tray_state(&mut active_tray, &latest_snap, &cfg, no_tray, true);
                     let b_arc = Arc::clone(&baselines);
                     let r_arc = Arc::clone(&refreshing);
                     let p_clone = proxy.clone();
