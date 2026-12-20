@@ -92,9 +92,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Persistent SQLite warehouse (`~/.tokpulse/history.db`)**: Preserves metadata-only history, powers instant 7-day baselines, 5-hour rolling block tracking (`tokpulse blocks`), daily rollups (`tokpulse daily`), and formula-safe CSV export.
 - **CLI & ecosystem tools**: `tokpulse doctor`, `tokpulse summary`, `tokpulse watch` (live TUI + `--waybar` JSON output), `tokpulse autostart` (macOS LaunchAgent / Linux `systemd --user` / Windows Startup), Smart OS notifications, `README.md` plain-English glossary, CI (`rustfmt`, `clippy -D warnings`, `cargo-deny`), unit & integration tests, and multi-OS GitHub Release workflow.
 
-### Fixed
-- **Claude Code glyph color on Linux/KDE**: Replaced `✳` (`U+2733`, which Qt/Noto Color Emoji rendered as a green square button ignoring `#d97757` terracotta tinting) with non-emoji `✽` (`U+273D`).
-
 ### Security
 - Hardened loopback Settings HTTP server (Host/Origin validation, CSPRNG token, concurrency & size limits), `0700`/`0600` local state permissions, RFC 4180 formula-safe CSV export, `SQLITE_OPEN_READ_ONLY` agent log reads, and `rusqlite 0.44` upgrade (CVE-2026-119375).
 
