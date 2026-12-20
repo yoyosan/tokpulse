@@ -313,6 +313,7 @@
         <div class="section-title">Local SQLite Warehouse</div>
         <div id="db-info" class="desc" style="margin-bottom:10px;">Loading history.db stats…</div>
         <div class="actions">
+          <button class="btn-sub" onclick="refreshReports()">Refresh Reports</button>
           <button class="btn-sub" onclick="exportCsv()">Export CSV</button>
           <button class="btn-sub" onclick="vacuumDb()">Vacuum DB</button>
         </div>
@@ -417,11 +418,25 @@
           return;
         }
         showToast('✓ Applied live');
+        if (settingsChannel) {
+          settingsChannel.postMessage({ type: 'config', tabId, cfg });
+        }
       } catch (e) {
         cfg[key] = prev;
         syncUI();
         showToast(`✗ Save failed: ${e.message}`);
       }
+    }
+
+    async function refreshReports() {
+      showToast('Refreshing reports…');
+      const r = await fetch(`/api/reports/refresh?token=${TOKEN}`, { method: 'POST' });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        showToast(`✗ Refresh failed: ${d.error || r.status}`);
+        return;
+      }
+      showToast(`✓ Regenerated ${d.files ?? 0} HTML reports`);
     }
 
     async function exportCsv() {
@@ -462,6 +477,24 @@
         return;
       }
       showToast(`✓ Loaded ${d.rules ?? 0} pricing rules`);
+    }
+
+    const tabId = Math.random().toString(36).slice(2);
+    const settingsChannel = ('BroadcastChannel' in window)
+      ? new BroadcastChannel('tokpulse-settings')
+      : null;
+    if (settingsChannel) {
+      settingsChannel.onmessage = (ev) => {
+        const msg = ev.data;
+        if (!msg || msg.tabId === tabId) return;
+        if (msg.type === 'opened') {
+          window.close();
+        } else if (msg.type === 'config' && msg.cfg) {
+          cfg = msg.cfg;
+          syncUI();
+        }
+      };
+      settingsChannel.postMessage({ type: 'opened', tabId });
     }
 
     load();

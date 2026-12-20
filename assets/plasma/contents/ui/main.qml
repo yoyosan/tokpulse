@@ -315,7 +315,7 @@ PlasmoidItem {
             }
 
             Kirigami.Separator {
-                visible: !!(!root.isStale && root.liveData && (root.liveData.burn30_line || root.liveData.block_line || root.liveData.compare_url))
+                visible: !!(!root.isStale && root.liveData && (root.liveData.burn30_line || root.liveData.block_line || root.liveData.compare_url || root.liveData.settings_url))
                 Layout.fillWidth: true
             }
 
@@ -338,18 +338,31 @@ PlasmoidItem {
             }
 
             RowLayout {
-                visible: !!(!root.isStale && root.liveData && root.liveData.compare_url)
+                visible: !!(!root.isStale && root.liveData && (root.liveData.compare_url || root.liveData.settings_url))
                 Layout.fillWidth: true
                 Layout.topMargin: 4
                 spacing: 8
 
                 PlasmaComponents.Button {
-                    text: "Open Comparison Report"
+                    visible: !!(root.liveData && root.liveData.compare_url)
+                    text: "Comparison Report"
                     icon.name: "view-statistics"
                     Layout.fillWidth: true
                     onClicked: {
                         if (root.liveData && root.liveData.compare_url) {
                             Qt.openUrlExternally(root.liveData.compare_url);
+                            root.expanded = false;
+                        }
+                    }
+                }
+
+                PlasmaComponents.Button {
+                    visible: !!(root.liveData && root.liveData.settings_url)
+                    text: "Settings"
+                    icon.name: "configure"
+                    onClicked: {
+                        if (root.liveData && root.liveData.settings_url) {
+                            Qt.openUrlExternally(root.liveData.settings_url);
                             root.expanded = false;
                         }
                     }

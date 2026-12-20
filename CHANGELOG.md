@@ -4,6 +4,15 @@ All notable changes to **TokPulse** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **1-click Settings button in the KDE Plasma 6 widget popup**: Added a **Settings** button right beside **Comparison Report** in the Plasmoid popup so users with the system tray icon hidden can open the live Settings UI directly without a terminal.
+- **Refresh Reports button & tab deduplication in Settings UI**: Added `POST /api/reports/refresh` and a **Refresh Reports** button under *Local SQLite Warehouse* for on-demand offline HTML dashboard regeneration when running tray-less, plus `BroadcastChannel` tab deduplication and live cross-tab config sync.
+
+### Security
+- **Hardened `127.0.0.1:47621/live.json` endpoint**: Enforced strict loopback `Host` validation (`127.0.0.1:47621` / `localhost:47621`), rejected requests with `Origin` or cross-site `Sec-Fetch-Site` headers (`403 Forbidden`), and kept `settings_url` strictly in memory (never written to `~/.tokpulse/live.json` on disk).
+
 ## [0.1.5] - 2026-12-20
 
 ### Added

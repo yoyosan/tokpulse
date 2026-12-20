@@ -274,7 +274,21 @@ fn handle_conn<F>(
                     .to_string();
                     write_response(&mut stream, "200 OK", "application/json", &body);
                 }
-                Err(e) => write_json_err(&mut stream, "500 Internal Server Error", &e),
+                Err(e) => write_json_err(&mut stream, "500 Internal Server Error", &e.to_string()),
+            }
+        }
+        ("POST", "/api/reports/refresh") => {
+            let dir = db::state_dir().join("reports");
+            match crate::report::regenerate_all_reports(&dir) {
+                Ok(written) => {
+                    let body = json!({
+                        "ok": true,
+                        "files": written.len(),
+                    })
+                    .to_string();
+                    write_response(&mut stream, "200 OK", "application/json", &body);
+                }
+                Err(e) => write_json_err(&mut stream, "500 Internal Server Error", &e.to_string()),
             }
         }
         ("POST", "/api/pricing/open") => {

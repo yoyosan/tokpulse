@@ -44,7 +44,7 @@ KCM.SimpleKCM {
 
         QQC2.Label {
             Kirigami.FormData.label: "Provider & tray settings:"
-            text: "Run `tokpulse settings` (or open Settings from the systray) to configure tracked providers, themes, alerts, and pricing."
+            text: "Click Settings in the TokPulse popup (or run `tokpulse settings`) to configure tracked providers, themes, tray visibility, alerts, and pricing."
             wrapMode: Text.WordWrap
             opacity: 0.75
         }

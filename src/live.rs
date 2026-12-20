@@ -19,6 +19,7 @@ pub const LIVE_HTTP_PORT: u16 = 47621;
 const WIDGET_ACTIVE_TTL_SECS: u64 = 15;
 
 static LIVE_JSON_CACHE: OnceLock<RwLock<String>> = OnceLock::new();
+static LIVE_SETTINGS_URL: OnceLock<RwLock<Option<String>>> = OnceLock::new();
 static LAST_WIDGET_POLL_SECS: AtomicU64 = AtomicU64::new(0);
 
 /// Returns `true` if a local desktop widget (e.g. KDE Plasma 6 Plasmoid) polled
@@ -39,6 +40,49 @@ fn live_json_cache() -> &'static RwLock<String> {
     LIVE_JSON_CACHE.get_or_init(|| RwLock::new(String::new()))
 }
 
+fn live_settings_url_cell() -> &'static RwLock<Option<String>> {
+    LIVE_SETTINGS_URL.get_or_init(|| RwLock::new(None))
+}
+
+/// Registers the daemon's loopback Settings URL in memory for `GET /live.json`
+/// (never written to `~/.tokpulse/live.json` on disk).
+pub fn set_live_settings_url(url: Option<String>) {
+    if let Ok(mut guard) = live_settings_url_cell().write() {
+        *guard = url;
+    }
+}
+
+fn is_allowed_live_http_headers(headers: &str) -> bool {
+    for line in headers.lines().skip(1) {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            break;
+        }
+        let Some((k, v)) = trimmed.split_once(':') else {
+            continue;
+        };
+        let kl = k.trim().to_ascii_lowercase();
+        let val = v.trim();
+        match kl.as_str() {
+            "host" => {
+                let ok = val.eq_ignore_ascii_case(&format!("127.0.0.1:{LIVE_HTTP_PORT}"))
+                    || val.eq_ignore_ascii_case(&format!("localhost:{LIVE_HTTP_PORT}"));
+                if !ok {
+                    return false;
+                }
+            }
+            "origin" => return false,
+            "sec-fetch-site" => {
+                if !val.eq_ignore_ascii_case("none") {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
 /// Spawns a tiny read-only, loopback-only HTTP server on `127.0.0.1:47621`
 /// serving `GET /live.json` for external desktop widgets (e.g., KDE Plasma 6
 /// Plasmoid, where Qt6 QML blocks `file://` XHR by default).
@@ -56,7 +100,7 @@ pub fn spawn_live_server() {
 }
 
 fn handle_live_http(mut stream: std::net::TcpStream) {
-    let mut buf = [0u8; 512];
+    let mut buf = [0u8; 2048];
     let Ok(n) = stream.read(&mut buf) else {
         return;
     };
@@ -69,6 +113,12 @@ fn handle_live_http(mut stream: std::net::TcpStream) {
     if !is_live_get {
         let _ = stream
             .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return;
+    }
+
+    if !is_allowed_live_http_headers(&req) {
+        let _ = stream
+            .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         return;
     }
 
@@ -90,7 +140,7 @@ fn handle_live_http(mut stream: std::net::TcpStream) {
     LAST_WIDGET_POLL_SECS.store(now, Ordering::Relaxed);
 
     let header = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
     let _ = stream.write_all(header.as_bytes());
@@ -271,11 +321,24 @@ impl LiveSnapshot {
 
         let out = db::state_dir().join("live.json");
         let tmp = out.with_extension(format!("json.tmp.{}", std::process::id()));
-        if let Ok(s) = serde_json::to_string(&payload) {
+        if let Ok(disk_json) = serde_json::to_string(&payload) {
+            // Keep settings_url strictly in memory (HTTP response only, never written to disk).
+            let http_json = live_settings_url_cell()
+                .read()
+                .ok()
+                .and_then(|g| g.clone())
+                .and_then(|url| {
+                    let mut http_payload = payload.clone();
+                    if let Some(obj) = http_payload.as_object_mut() {
+                        obj.insert("settings_url".to_string(), serde_json::Value::String(url));
+                    }
+                    serde_json::to_string(&http_payload).ok()
+                })
+                .unwrap_or_else(|| disk_json.clone());
             if let Ok(mut guard) = live_json_cache().write() {
-                *guard = s.clone();
+                *guard = http_json;
             }
-            if std::fs::write(&tmp, s).is_ok() {
+            if std::fs::write(&tmp, disk_json).is_ok() {
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
@@ -834,6 +897,25 @@ mod tests {
         assert_eq!(fmt_tokens(12_500), "12.5k");
         assert_eq!(fmt_tokens(3_400_000), "3.4M");
         assert_eq!(fmt_tokens(2_500_000_000), "2.50B");
+    }
+
+    #[test]
+    fn live_http_headers_block_cross_origin_and_dns_rebinding() {
+        assert!(is_allowed_live_http_headers(
+            "GET /live.json HTTP/1.1\r\nHost: 127.0.0.1:47621\r\nUser-Agent: Qt/6.8\r\n\r\n"
+        ));
+        assert!(is_allowed_live_http_headers(
+            "GET /live.json HTTP/1.1\r\nHost: localhost:47621\r\nSec-Fetch-Site: none\r\n\r\n"
+        ));
+        assert!(!is_allowed_live_http_headers(
+            "GET /live.json HTTP/1.1\r\nHost: evil.example:47621\r\n\r\n"
+        ));
+        assert!(!is_allowed_live_http_headers(
+            "GET /live.json HTTP/1.1\r\nHost: 127.0.0.1:47621\r\nOrigin: https://evil.example\r\n\r\n"
+        ));
+        assert!(!is_allowed_live_http_headers(
+            "GET /live.json HTTP/1.1\r\nHost: 127.0.0.1:47621\r\nSec-Fetch-Site: cross-site\r\n\r\n"
+        ));
     }
 
     #[test]

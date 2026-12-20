@@ -1338,8 +1338,13 @@ pub fn run_tray(poll_secs_override: Option<u64>, no_tray: bool) {
         Arc::new(RwLock::new(HashMap::new()));
     let refreshing = Arc::new(AtomicBool::new(false));
 
-    // Loopback-only Settings server (started lazily on first Settings… click)
-    let settings_url: Arc<RwLock<Option<String>>> = Arc::new(RwLock::new(None));
+    // Loopback-only Settings server (shared between tray menu and Plasma widget Settings button)
+    let p_settings = proxy.clone();
+    let initial_settings_url = spawn_settings_server(Arc::clone(&cfg_shared), move |next| {
+        let _ = p_settings.send_event(UserEvent::ConfigChanged(next));
+    });
+    crate::live::set_live_settings_url(initial_settings_url.clone());
+    let settings_url: Arc<RwLock<Option<String>>> = Arc::new(RwLock::new(initial_settings_url));
 
     let initial_snap = {
         let b = baselines.read().unwrap();
