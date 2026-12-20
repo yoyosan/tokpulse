@@ -117,6 +117,9 @@ tokpulse watch --waybar --once
 <p>
   <img src="docs/screenshots/kde-plasma-panel.png" alt="TokPulse native KDE Plasma 6 panel widget showing two active models side-by-side" height="36" />
 </p>
+<p>
+  <img src="docs/screenshots/kde-plasma-popup.png" alt="TokPulse KDE Plasma 6 popup with 4-way diagnosis, live 5m telemetry, burn, 5h block, Comparison Report, and Settings" width="420" />
+</p>
 
 - **KDE Plasma 6 (Horizontal Panel Bar `K 30 | ✦ 91`):**
   1. Start the background daemon at login: `tokpulse autostart install` (sets up `systemctl --user` `tokpulse.service`).

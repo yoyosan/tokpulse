@@ -13,6 +13,8 @@ pkgbase = tokpulse-bin
 	optdepends = libnotify: desktop throttle & KV-cache bust notifications
 	provides = tokpulse
 	conflicts = tokpulse
+	options = !strip
+	options = !debug
 	source = tokpulse-bin-0.1.6.tar.gz::https://github.com/yoyosan/tokpulse/releases/download/v0.1.6/tokpulse-v0.1.6-x86_64-unknown-linux-gnu.tar.gz
 	sha256sums = c565beb07d26b8a8a18f2fc55e88800d853d487b8ec31058b2deafd299cfe1f0
 
