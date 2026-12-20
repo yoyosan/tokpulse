@@ -1,6 +1,6 @@
 pkgbase = tokpulse-bin
 	pkgdesc = 100% local, zero-telemetry AI coding agent throughput & bottleneck monitor (pre-built binary)
-	pkgver = 0.1.4
+	pkgver = 0.1.5
 	pkgrel = 1
 	url = https://github.com/yoyosan/tokpulse
 	arch = x86_64
@@ -13,7 +13,7 @@ pkgbase = tokpulse-bin
 	optdepends = libnotify: desktop throttle & KV-cache bust notifications
 	provides = tokpulse
 	conflicts = tokpulse
-	source = tokpulse-bin-0.1.4.tar.gz::https://github.com/yoyosan/tokpulse/releases/download/v0.1.4/tokpulse-v0.1.4-x86_64-unknown-linux-gnu.tar.gz
-	sha256sums = 3021a0d52454d939f00decfa21e7d5a32cf68cfc772ec7fe008be7defdbb1286
+	source = tokpulse-bin-0.1.5.tar.gz::https://github.com/yoyosan/tokpulse/releases/download/v0.1.5/tokpulse-v0.1.5-x86_64-unknown-linux-gnu.tar.gz
+	sha256sums = 22d0a497cfad786dc56a0df6d84b73fa63996bacd8e3e712510d178891da6350
 
 pkgname = tokpulse-bin

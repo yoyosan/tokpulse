@@ -92,10 +92,28 @@
 
         New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
         $ExeDst = Join-Path $InstallDir 'tokpulse.exe'
+
+        # If TokPulse is currently running from $ExeDst, stop it cleanly before upgrading and restart after
+        $WasRunning = $false
+        $RunningProcs = @(Get-Process -Name 'tokpulse' -ErrorAction SilentlyContinue | Where-Object {
+            $_.Path -and ($_.Path -ieq $ExeDst)
+        })
+        if ($RunningProcs.Count -gt 0) {
+            $WasRunning = $true
+            Write-Host 'Stopping running TokPulse instance for upgrade...'
+            $RunningProcs | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Milliseconds 400
+        }
+
         try {
             Copy-Item -Path $ExeSrc -Destination $ExeDst -Force
         } catch {
             throw "Could not overwrite $ExeDst (is TokPulse tray currently running? Quit TokPulse and re-run). Details: $($_.Exception.Message)"
+        }
+
+        if ($WasRunning) {
+            Write-Host 'Restarting TokPulse tray in the background...'
+            Start-Process -FilePath 'conhost.exe' -ArgumentList '--headless', "`"$ExeDst`"", 'tray' | Out-Null
         }
 
         # Add $InstallDir to User PATH if not already present (no admin/UAC required)
