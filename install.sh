@@ -74,6 +74,7 @@ if ! echo ":$PATH:" | grep -q ":${INSTALL_DIR}:"; then
   echo "Add to your PATH: export PATH=\"${INSTALL_DIR}:\$PATH\""
 fi
 echo "Next steps:"
-echo "  tokpulse doctor          # detect local coding agents"
-echo "  tokpulse report --open   # open offline ECharts 6 dashboards"
-echo "  tokpulse autostart install  # launch menu bar app at login"
+echo "  tokpulse autostart install  # start menu bar / tray app now & at login"
+echo "  tokpulse doctor             # detect local coding agents"
+echo "  tokpulse report --open      # open offline ECharts 6 dashboards"
+echo "  tokpulse tray               # or run tray app in the foreground"

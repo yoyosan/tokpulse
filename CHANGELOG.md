@@ -4,13 +4,14 @@ All notable changes to **TokPulse** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.5] - 2026-12-20
 
 ### Added
 - **1-line Windows PowerShell installer (`install.ps1`)**: Downloads the latest `x86_64-pc-windows-msvc.zip` + `SHA256SUMS.txt` from GitHub Releases (TLS 1.2 + PowerShell 5.1 & 7 compatible), verifies the SHA-256 checksum, extracts `tokpulse.exe` to `%LOCALAPPDATA%\tokpulse\bin`, and updates User `PATH` with no admin/UAC prompt (`irm https://raw.githubusercontent.com/yoyosan/tokpulse/main/install.ps1 | iex`).
 
 ### Changed
 - **Full-size auto-cycling square system tray icon (Windows & Linux)**: Enlarged the brand glyph inside the 64×64 square tray icon (`60×60` with compact bottom TPS pill overlay and single top-right health badge; `64×64` when TPS digits are off), and switched multi-model mode on square trays to smoothly auto-cycle through all concurrent active models each poll tick so every model stays bold and readable at 16–24px taskbar sizes.
+- **Clearer post-install next steps (`install.ps1`, `install.sh`)**: Highlighted `tokpulse autostart install` (start now & at login) first alongside `tokpulse tray` as the foreground option.
 
 ### Fixed
 - **Headless Windows login autostart (`src/autostart.rs`)**: `tokpulse autostart install` now registers `conhost.exe --headless "<exe>" tray` in `HKCU\...\Run` and starts the tray daemon immediately with `CREATE_NEW_PROCESS_GROUP` (zero stray console window on login), silences raw `reg.exe` errors in `autostart status` while also reporting live `running` state, and makes `autostart uninstall` idempotent.
@@ -82,7 +83,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Security
 - Hardened loopback Settings HTTP server (Host/Origin validation, CSPRNG token, concurrency & size limits), `0700`/`0600` local state permissions, RFC 4180 formula-safe CSV export, `SQLITE_OPEN_READ_ONLY` agent log reads, and `rusqlite 0.44` upgrade (CVE-2026-119375).
 
-[Unreleased]: https://github.com/yoyosan/tokpulse/compare/v0.1.4...HEAD
+[0.1.5]: https://github.com/yoyosan/tokpulse/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/yoyosan/tokpulse/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/yoyosan/tokpulse/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/yoyosan/tokpulse/compare/v0.1.1...v0.1.2

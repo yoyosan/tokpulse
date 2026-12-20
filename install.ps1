@@ -140,9 +140,10 @@
 
         Write-Host "Installed tokpulse $Tag to $ExeDst"
         Write-Host 'Next steps:'
+        Write-Host '  tokpulse autostart install  # start system tray app now & at login'
         Write-Host '  tokpulse doctor             # detect local coding agents'
         Write-Host '  tokpulse report --open      # open offline ECharts 6 dashboards'
-        Write-Host '  tokpulse autostart install  # launch system tray app at login'
+        Write-Host '  tokpulse tray               # or run tray app in the foreground'
     } finally {
         if (Test-Path -Path $TmpDir) {
             Remove-Item -Path $TmpDir -Recurse -Force -ErrorAction SilentlyContinue
