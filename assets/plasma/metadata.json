@@ -12,7 +12,7 @@
         "Id": "dev.tokpulse.widget",
         "License": "MIT",
         "Name": "TokPulse",
-        "Version": "0.1.6",
+        "Version": "0.1.7",
         "Website": "https://github.com/yoyosan/tokpulse"
     },
     "X-Plasma-API-Minimum-Version": "6.0"

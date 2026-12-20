@@ -4,6 +4,15 @@ All notable changes to **TokPulse** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.7] - 2026-12-20
+
+### Added
+- **Visible running version across all UIs**: Added a muted `TokPulse v0.1.7` footer to the tray dropdown (macOS, Windows, Linux), a `v0.1.7 · 100% Local` badge to the Settings UI header, and a `"version"` field in `live.json` rendered in the KDE Plasma 6 widget popup.
+
+### Packaging & Docs
+- **Arch / CachyOS AUR `PKGBUILD`**: Added `options=('!strip' '!debug')` so prebuilt binaries install cleanly without debug-package errors.
+- **README**: Added a KDE Plasma 6 widget popup preview screenshot (`docs/screenshots/kde-plasma-popup.png`).
+
 ## [0.1.6] - 2026-12-20
 
 ### Added
