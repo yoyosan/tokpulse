@@ -72,11 +72,7 @@ fn is_allowed_live_http_headers(headers: &str) -> bool {
                 }
             }
             "origin" => return false,
-            "sec-fetch-site" => {
-                if !val.eq_ignore_ascii_case("none") {
-                    return false;
-                }
-            }
+            "sec-fetch-site" if !val.eq_ignore_ascii_case("none") => return false,
             _ => {}
         }
     }
