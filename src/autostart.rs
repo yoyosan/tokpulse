@@ -197,6 +197,17 @@ fn linux_autostart(action: AutostartAction) -> Result<(), String> {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
+fn windows_run_command(exe: &std::path::Path) -> String {
+    format!("conhost.exe --headless \"{}\" tray", exe.display())
+}
+
+#[cfg(target_os = "windows")]
+fn is_daemon_running() -> bool {
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], crate::live::LIVE_HTTP_PORT));
+    std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(150)).is_ok()
+}
+
 #[cfg(target_os = "windows")]
 fn windows_autostart(action: AutostartAction) -> Result<(), String> {
     let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
@@ -204,35 +215,95 @@ fn windows_autostart(action: AutostartAction) -> Result<(), String> {
     match action {
         AutostartAction::Install => {
             let exe = current_exe_path()?;
-            let val = format!("\"{}\" tray", exe.display());
-            let status = Command::new("reg")
+            let val = windows_run_command(&exe);
+            let out = Command::new("reg")
                 .args(["add", key, "/v", name, "/t", "REG_SZ", "/d", &val, "/f"])
-                .status()
+                .output()
                 .map_err(|e| format!("failed to run reg.exe: {e}"))?;
-            if !status.success() {
-                return Err(format!("reg add failed with {status}"));
+            if !out.status.success() {
+                let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                return Err(format!("reg add failed ({}): {err}", out.status));
             }
-            println!("Installed Windows Startup registry entry: {name} -> {val}");
+            if is_daemon_running() {
+                println!(
+                    "Installed Windows Startup entry (headless): {name} -> {val} (daemon already running)"
+                );
+            } else {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+                match Command::new("conhost.exe")
+                    .arg("--headless")
+                    .arg(&exe)
+                    .arg("tray")
+                    .creation_flags(CREATE_NEW_PROCESS_GROUP)
+                    .spawn()
+                {
+                    Ok(_) => {
+                        println!(
+                            "Installed & started Windows Startup entry (headless): {name} -> {val}"
+                        );
+                    }
+                    Err(e) => {
+                        println!("Installed Windows Startup entry (headless): {name} -> {val}");
+                        eprintln!("warning: could not start tray immediately: {e}");
+                    }
+                }
+            }
             Ok(())
         }
         AutostartAction::Uninstall => {
-            let status = Command::new("reg")
-                .args(["delete", key, "/v", name, "/f"])
-                .status()
+            let check = Command::new("reg")
+                .args(["query", key, "/v", name])
+                .output()
                 .map_err(|e| format!("failed to run reg.exe: {e}"))?;
-            if !status.success() {
-                return Err(format!("reg delete failed with {status}"));
+            if !check.status.success() {
+                println!("Windows Startup entry ({name}) is not installed.");
+                return Ok(());
+            }
+            let out = Command::new("reg")
+                .args(["delete", key, "/v", name, "/f"])
+                .output()
+                .map_err(|e| format!("failed to run reg.exe: {e}"))?;
+            if !out.status.success() {
+                let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                return Err(format!("reg delete failed ({}): {err}", out.status));
             }
             println!("Removed Windows Startup registry entry: {name}");
             Ok(())
         }
         AutostartAction::Status => {
-            let status = Command::new("reg")
+            let out = Command::new("reg")
                 .args(["query", key, "/v", name])
-                .status()
-                .map_err(|e| e.to_string())?;
-            println!("Windows Startup ({name}): installed={}", status.success());
+                .output()
+                .map_err(|e| format!("failed to run reg.exe: {e}"))?;
+            let installed = out.status.success();
+            let running = is_daemon_running();
+            println!("Windows Startup ({name}): installed={installed}, running={running}");
+            if installed {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                if let Some(line) = stdout.lines().find(|l| l.contains("REG_SZ")) {
+                    if let Some((_, cmd)) = line.split_once("REG_SZ") {
+                        println!("  command: {}", cmd.trim());
+                    }
+                }
+            }
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_run_command_uses_headless_conhost_and_quotes_exe() {
+        let cmd = windows_run_command(std::path::Path::new(
+            r"C:\Users\Alice Smith\AppData\Local\tokpulse\bin\tokpulse.exe",
+        ));
+        assert_eq!(
+            cmd,
+            r#"conhost.exe --headless "C:\Users\Alice Smith\AppData\Local\tokpulse\bin\tokpulse.exe" tray"#
+        );
     }
 }

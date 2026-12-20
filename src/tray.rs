@@ -187,8 +187,8 @@ fn draw_brand_glyph(
 
             let mut alpha = match provider {
                 Some(ProviderId::Gemini) => {
-                    let d = nx.abs().powf(0.55) + ny.abs().powf(0.55);
-                    smoothstep(0.96, 0.84, d)
+                    let d = nx.abs().powf(0.60) + ny.abs().powf(0.60);
+                    smoothstep(1.02, 0.90, d)
                 }
                 Some(ProviderId::Claude) => {
                     let rad = (nx * nx + ny * ny).sqrt();
@@ -283,10 +283,7 @@ fn draw_brand_glyph(
             let px = ox + lx;
             let py = oy + ly;
             let idx = (py * canvas_w + px) * 4;
-            rgba[idx] = r;
-            rgba[idx + 1] = g;
-            rgba[idx + 2] = b;
-            rgba[idx + 3] = (alpha.clamp(0.0, 1.0) * 255.0) as u8;
+            blend_px(rgba, idx, r, g, b, alpha);
         }
     }
 }
@@ -461,7 +458,6 @@ fn sd_digit_px(ch: char, px: f32, py: f32, w: f32, h: f32) -> f32 {
 }
 
 /// Alpha-blends a foreground RGBA color over the existing pixel in `rgba`.
-#[cfg(any(not(target_os = "macos"), test))]
 fn blend_px(rgba: &mut [u8], idx: usize, r: u8, g: u8, b: u8, alpha: f32) {
     let a = alpha.clamp(0.0, 1.0);
     if a <= 0.001 {
@@ -483,84 +479,97 @@ fn blend_px(rgba: &mut [u8], idx: usize, r: u8, g: u8, b: u8, alpha: f32) {
     rgba[idx + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
 }
 
-/// Renders a crisp 64×64 square tray icon for Linux & Windows system trays:
-/// - Default (`tray_icon_tps = false`): clean full-frame brand glyph + health dot (or idle waveform).
-/// - Optional (`tray_icon_tps = true`): top-half brand glyph(s) + bottom-half smooth rounded pill with anti-aliased vector TPS digits.
+/// Draws a crisp anti-aliased circular badge with a subtle clear halo cutout so it separates
+/// cleanly from any underlying brand glyph.
 #[cfg(any(not(target_os = "macos"), test))]
-fn render_square_icon_rgba(snap: &LiveSnapshot, cfg: &TokPulseConfig) -> (Vec<u8>, u32, u32) {
+fn draw_corner_dot(
+    rgba: &mut [u8],
+    canvas_w: usize,
+    cx: f32,
+    cy: f32,
+    dot_r: f32,
+    halo_r: f32,
+    rgb: (u8, u8, u8),
+) {
+    let x_min = (cx - halo_r - 1.0).floor().max(0.0) as usize;
+    let x_max = (cx + halo_r + 1.0).ceil().min(canvas_w as f32) as usize;
+    let y_min = (cy - halo_r - 1.0).floor().max(0.0) as usize;
+    let y_max = (cy + halo_r + 1.0).ceil().min(canvas_w as f32) as usize;
+    for py in y_min..y_max {
+        for px in x_min..x_max {
+            let dist = ((px as f32 + 0.5 - cx).powi(2) + (py as f32 + 0.5 - cy).powi(2)).sqrt();
+            if dist < halo_r {
+                let idx = (py * canvas_w + px) * 4;
+                if dist <= dot_r + 0.8 {
+                    let a = smoothstep(dot_r + 0.8, dot_r - 0.6, dist);
+                    blend_px(rgba, idx, rgb.0, rgb.1, rgb.2, a);
+                } else {
+                    let cut = smoothstep(halo_r - 1.2, halo_r, dist);
+                    rgba[idx + 3] = ((rgba[idx + 3] as f32) * cut) as u8;
+                }
+            }
+        }
+    }
+}
+
+/// Renders a crisp 64×64 square tray icon for Linux & Windows system trays:
+/// - When 2+ models are active and `multi_model_bar` is enabled, auto-cycles cleanly across
+///   each active model on every poll tick (`cycle_idx`) so every model gets a bold, uncrowded
+///   full-size glyph + its exact TPS + health dot.
+/// - Default (`tray_icon_tps = false`): full-frame 64×64 brand glyph + bottom-right health dot.
+/// - Optional (`tray_icon_tps = true`): large 60×60 brand glyph + top-right health dot + bottom TPS pill.
+#[cfg(any(not(target_os = "macos"), test))]
+fn render_square_icon_rgba(
+    snap: &LiveSnapshot,
+    cfg: &TokPulseConfig,
+    cycle_idx: usize,
+) -> (Vec<u8>, u32, u32) {
     const N: usize = 64;
     let mut rgba = vec![0u8; N * N * 4];
     let active = snap.active_providers();
 
-    let Some(primary) = active.first() else {
+    if active.is_empty() {
         draw_brand_glyph(&mut rgba, N, 0, 0, N, None, None, cfg);
         return (rgba, N as u32, N as u32);
+    }
+
+    let is_multi = cfg.multi_model_bar && active.len() >= 2;
+    let slot = if is_multi {
+        cycle_idx % active.len()
+    } else {
+        0
     };
+    let shown = active[slot];
 
     if !cfg.tray_icon_tps {
-        draw_brand_glyph(
-            &mut rgba,
-            N,
-            0,
-            0,
-            N,
-            Some(primary.id),
-            health_of(primary),
-            cfg,
-        );
+        draw_brand_glyph(&mut rgba, N, 0, 0, N, Some(shown.id), health_of(shown), cfg);
         return (rgba, N as u32, N as u32);
     }
 
-    // Top half: 1 centered brand glyph (30x30) or 2 side-by-side glyphs (28x28 each)
-    if cfg.multi_model_bar && active.len() >= 2 {
-        draw_brand_glyph(
-            &mut rgba,
-            N,
-            2,
-            1,
-            28,
-            Some(active[0].id),
-            health_of(active[0]),
-            cfg,
-        );
-        draw_brand_glyph(
-            &mut rgba,
-            N,
-            34,
-            1,
-            28,
-            Some(active[1].id),
-            health_of(active[1]),
-            cfg,
-        );
-    } else {
-        draw_brand_glyph(
-            &mut rgba,
-            N,
-            17,
-            0,
-            30,
-            Some(primary.id),
-            health_of(primary),
-            cfg,
-        );
+    // Full-size brand glyph (60x60) so the model icon stays bold & recognizable at 16–24px
+    // taskbar sizes, with a single top-right health dot and bottom TPS pill.
+    draw_brand_glyph(&mut rgba, N, 2, 0, 60, Some(shown.id), None, cfg);
+    if cfg.show_health_badge {
+        if let Some(hl) = health_of(shown) {
+            draw_corner_dot(&mut rgba, N, 54.5, 9.5, 7.0, 9.2, health_rgb(hl));
+        }
     }
 
-    // Bottom half: sleek anti-aliased dark pill + smooth geometric sans-serif TPS digits
-    let speed = primary
+    // Bottom overlay: compact anti-aliased dark pill + smooth geometric sans-serif TPS digits
+    let speed = shown
         .win5_tps
-        .or(primary.last_tps)
+        .or(shown.last_tps)
         .map(|v| format!("{}", (v.round() as u64).min(999)))
         .unwrap_or_default();
 
     if !speed.is_empty() {
         let pill_x0 = 2.0_f32;
         let pill_x1 = 62.0_f32;
-        let pill_y0 = 32.0_f32;
-        let pill_y1 = 63.0_f32;
-        let rad = 8.0_f32;
+        let pill_y0 = 38.0_f32;
+        let pill_y1 = 63.5_f32;
+        let rad = 6.5_f32;
 
-        for py in 31..N {
+        for py in 37..N {
             for px in 1..(N - 1) {
                 let fx = px as f32 + 0.5;
                 let fy = py as f32 + 0.5;
@@ -570,11 +579,11 @@ fn render_square_icon_rgba(snap: &LiveSnapshot, cfg: &TokPulseConfig) -> (Vec<u8
                 if dist < 1.0 {
                     let fill_a = smoothstep(0.65, -0.55, dist);
                     let idx = (py * N + px) * 4;
-                    blend_px(&mut rgba, idx, 16, 19, 25, fill_a * 0.94);
+                    blend_px(&mut rgba, idx, 16, 19, 25, fill_a * 0.96);
                     // Crisp 1px subtle border for contrast on both light and dark panels
                     let border_a = smoothstep(0.65, -0.35, dist) * smoothstep(-1.7, -0.55, dist);
                     if border_a > 0.01 {
-                        blend_px(&mut rgba, idx, 148, 163, 184, border_a * 0.35);
+                        blend_px(&mut rgba, idx, 148, 163, 184, border_a * 0.40);
                     }
                 }
             }
@@ -582,9 +591,9 @@ fn render_square_icon_rgba(snap: &LiveSnapshot, cfg: &TokPulseConfig) -> (Vec<u8
 
         let chars: Vec<char> = speed.chars().collect();
         let (digit_w, digit_h, gap, stroke_px) = match chars.len() {
-            1 => (17.0_f32, 22.0_f32, 0.0_f32, 2.05_f32),
-            2 => (16.5_f32, 22.0_f32, 3.5_f32, 2.00_f32),
-            _ => (14.5_f32, 21.0_f32, 2.5_f32, 1.80_f32),
+            1 => (15.5_f32, 18.5_f32, 0.0_f32, 1.95_f32),
+            2 => (15.0_f32, 18.5_f32, 3.0_f32, 1.90_f32),
+            _ => (13.5_f32, 17.5_f32, 2.2_f32, 1.70_f32),
         };
         let total_w = chars.len() as f32 * digit_w + (chars.len().saturating_sub(1) as f32) * gap;
         let start_x = (N as f32 - total_w) * 0.5;
@@ -617,15 +626,16 @@ fn render_square_icon_rgba(snap: &LiveSnapshot, cfg: &TokPulseConfig) -> (Vec<u8
 /// Renders the system tray icon:
 /// - macOS: 32×32 single glyph or 68×32 dual glyph (paired with native menu bar text).
 /// - Linux & Windows: clean 64×64 square brand icon + health dot (pair with `tokpulse plasma install` on KDE).
-fn render_tray_icon(snap: &LiveSnapshot, cfg: &TokPulseConfig) -> TrayIconImg {
+fn render_tray_icon(snap: &LiveSnapshot, cfg: &TokPulseConfig, cycle_idx: usize) -> TrayIconImg {
     #[cfg(not(target_os = "macos"))]
     {
-        let (rgba, w, h) = render_square_icon_rgba(snap, cfg);
+        let (rgba, w, h) = render_square_icon_rgba(snap, cfg, cycle_idx);
         TrayIconImg::from_rgba(rgba, w, h).expect("valid 64x64 tray icon")
     }
 
     #[cfg(target_os = "macos")]
     {
+        let _ = cycle_idx;
         let active = snap.active_providers();
         if cfg.multi_model_bar && active.len() >= 2 {
             const H: usize = 32;
@@ -1135,31 +1145,57 @@ impl MenuHandles {
     }
 }
 
-fn tray_icon_cache_key(filtered: &LiveSnapshot, cfg: &TokPulseConfig) -> String {
+fn tray_icon_cache_key(filtered: &LiveSnapshot, cfg: &TokPulseConfig, cycle_idx: usize) -> String {
     let active = filtered.active_providers();
-    let p0 = active
-        .first()
-        .map(|p| {
-            let tps_part = if cfg.tray_icon_tps && !cfg!(target_os = "macos") {
-                format!(":{:.0}", p.win5_tps.or(p.last_tps).unwrap_or(0.0).round())
-            } else {
-                String::new()
-            };
-            format!("{:?}:{:?}{tps_part}", p.id, health_of(p))
-        })
-        .unwrap_or_else(|| "idle".to_string());
-    let p1 = active
-        .get(1)
-        .map(|p| format!("{:?}:{:?}", p.id, health_of(p)))
-        .unwrap_or_default();
-    format!(
-        "{p0}|{p1}|{:?}|{}|{}|{}|{}",
-        cfg.theme,
-        cfg.colorful_icons,
-        cfg.show_health_badge,
-        cfg.multi_model_bar,
-        cfg.tray_icon_tps
-    )
+    #[cfg(not(target_os = "macos"))]
+    {
+        let is_multi = cfg.multi_model_bar && active.len() >= 2;
+        let slot = if is_multi {
+            cycle_idx % active.len()
+        } else {
+            0
+        };
+        let shown = active
+            .get(slot)
+            .map(|p| {
+                let tps_part = if cfg.tray_icon_tps {
+                    format!(":{:.0}", p.win5_tps.or(p.last_tps).unwrap_or(0.0).round())
+                } else {
+                    String::new()
+                };
+                format!("{:?}:{:?}{tps_part}", p.id, health_of(p))
+            })
+            .unwrap_or_else(|| "idle".to_string());
+        format!(
+            "{shown}|{:?}|{}|{}|{}|{}",
+            cfg.theme,
+            cfg.colorful_icons,
+            cfg.show_health_badge,
+            cfg.multi_model_bar,
+            cfg.tray_icon_tps
+        )
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let _ = cycle_idx;
+        let p0 = active
+            .first()
+            .map(|p| format!("{:?}:{:?}", p.id, health_of(p)))
+            .unwrap_or_else(|| "idle".to_string());
+        let p1 = active
+            .get(1)
+            .map(|p| format!("{:?}:{:?}", p.id, health_of(p)))
+            .unwrap_or_default();
+        format!(
+            "{p0}|{p1}|{:?}|{}|{}|{}|{}",
+            cfg.theme,
+            cfg.colorful_icons,
+            cfg.show_health_badge,
+            cfg.multi_model_bar,
+            cfg.tray_icon_tps
+        )
+    }
 }
 
 struct ActiveTray {
@@ -1167,16 +1203,16 @@ struct ActiveTray {
     handles: MenuHandles,
 }
 
-fn build_active_tray(snap: &LiveSnapshot, cfg: &TokPulseConfig) -> ActiveTray {
+fn build_active_tray(snap: &LiveSnapshot, cfg: &TokPulseConfig, cycle_idx: usize) -> ActiveTray {
     let filtered = snap.filtered_for(cfg);
     let widget_active = crate::live::is_widget_active();
     let (menu, mut handles) = MenuHandles::build(snap, cfg, widget_active);
-    let icon_img = render_tray_icon(&filtered, cfg);
+    let icon_img = render_tray_icon(&filtered, cfg, cycle_idx);
 
     #[allow(unused_mut)]
     let mut builder = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
-        .with_tooltip(filtered.tooltip_for(cfg));
+        .with_tooltip(filtered.tray_tooltip_for(cfg));
 
     #[cfg(target_os = "macos")]
     {
@@ -1200,7 +1236,7 @@ fn build_active_tray(snap: &LiveSnapshot, cfg: &TokPulseConfig) -> ActiveTray {
         builder = builder.with_icon(icon_img);
     }
 
-    handles.last_tray_icon_key = tray_icon_cache_key(&filtered, cfg);
+    handles.last_tray_icon_key = tray_icon_cache_key(&filtered, cfg, cycle_idx);
     let icon = builder.build().expect("failed to create system tray icon");
     ActiveTray { icon, handles }
 }
@@ -1211,14 +1247,22 @@ fn sync_tray_state(
     cfg: &TokPulseConfig,
     no_tray: bool,
     refreshing: bool,
+    cycle_idx: usize,
 ) {
     snap.write_live_json(cfg);
     if no_tray || !cfg.show_tray_icon {
         *active_tray = None;
         return;
     }
-    let tray = active_tray.get_or_insert_with(|| build_active_tray(snap, cfg));
-    apply_tray_state(&tray.icon, &mut tray.handles, snap, cfg, refreshing);
+    let tray = active_tray.get_or_insert_with(|| build_active_tray(snap, cfg, cycle_idx));
+    apply_tray_state(
+        &tray.icon,
+        &mut tray.handles,
+        snap,
+        cfg,
+        refreshing,
+        cycle_idx,
+    );
 }
 
 fn apply_tray_state(
@@ -1227,6 +1271,7 @@ fn apply_tray_state(
     snap: &LiveSnapshot,
     cfg: &TokPulseConfig,
     refreshing: bool,
+    cycle_idx: usize,
 ) {
     let filtered = snap.filtered_for(cfg);
     let desired: Vec<ProviderId> = filtered.providers.iter().map(|p| p.id).collect();
@@ -1240,9 +1285,9 @@ fn apply_tray_state(
         *handles = new_handles;
     }
 
-    let icon_key = tray_icon_cache_key(&filtered, cfg);
+    let icon_key = tray_icon_cache_key(&filtered, cfg, cycle_idx);
     if icon_key != handles.last_tray_icon_key {
-        let icon = render_tray_icon(&filtered, cfg);
+        let icon = render_tray_icon(&filtered, cfg, cycle_idx);
         #[cfg(target_os = "macos")]
         {
             let use_template = !cfg.colorful_icons
@@ -1265,7 +1310,7 @@ fn apply_tray_state(
     #[cfg(target_os = "linux")]
     tray_icon.set_title(Some(format!("TokPulse — {}", filtered.bar_title_for(cfg))));
 
-    let _ = tray_icon.set_tooltip(Some(filtered.tooltip_for(cfg)));
+    let _ = tray_icon.set_tooltip(Some(filtered.tray_tooltip_for(cfg)));
     handles.update(&filtered, cfg, refreshing);
 }
 
@@ -1304,7 +1349,7 @@ pub fn run_tray(poll_secs_override: Option<u64>, no_tray: bool) {
     crate::live::spawn_live_server();
 
     let mut active_tray = if !no_tray && initial_cfg.show_tray_icon {
-        Some(build_active_tray(&initial_snap, &initial_cfg))
+        Some(build_active_tray(&initial_snap, &initial_cfg, 0))
     } else {
         None
     };
@@ -1373,6 +1418,7 @@ pub fn run_tray(poll_secs_override: Option<u64>, no_tray: bool) {
     let mut cfg = initial_cfg;
     let mut alerts = AlertManager::default();
     let mut pending_ui_update = false;
+    let mut cycle_idx: usize = 0;
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -1386,6 +1432,7 @@ pub fn run_tray(poll_secs_override: Option<u64>, no_tray: bool) {
             Event::UserEvent(UserEvent::Snapshot(snap)) => {
                 alerts.check_and_notify(&snap, &cfg);
                 latest_snap = snap;
+                cycle_idx = cycle_idx.wrapping_add(1);
                 if menu_open {
                     pending_ui_update = true;
                 } else {
@@ -1395,6 +1442,7 @@ pub fn run_tray(poll_secs_override: Option<u64>, no_tray: bool) {
                         &cfg,
                         no_tray,
                         refreshing.load(Ordering::Relaxed),
+                        cycle_idx,
                     );
                     pending_ui_update = false;
                 }
@@ -1410,6 +1458,7 @@ pub fn run_tray(poll_secs_override: Option<u64>, no_tray: bool) {
                         &cfg,
                         no_tray,
                         refreshing.load(Ordering::Relaxed),
+                        cycle_idx,
                     );
                     pending_ui_update = false;
                 }
@@ -1422,6 +1471,7 @@ pub fn run_tray(poll_secs_override: Option<u64>, no_tray: bool) {
                         &cfg,
                         no_tray,
                         refreshing.load(Ordering::Relaxed),
+                        cycle_idx,
                     );
                     pending_ui_update = false;
                 }
@@ -1456,6 +1506,7 @@ pub fn run_tray(poll_secs_override: Option<u64>, no_tray: bool) {
                             &cfg,
                             no_tray,
                             refreshing.load(Ordering::Relaxed),
+                            cycle_idx,
                         );
                         pending_ui_update = false;
                     }
@@ -1477,7 +1528,14 @@ pub fn run_tray(poll_secs_override: Option<u64>, no_tray: bool) {
                         let _ = open::that(&p);
                     });
                 } else if id == ID_REFRESH_ALL && !refreshing.swap(true, Ordering::Relaxed) {
-                    sync_tray_state(&mut active_tray, &latest_snap, &cfg, no_tray, true);
+                    sync_tray_state(
+                        &mut active_tray,
+                        &latest_snap,
+                        &cfg,
+                        no_tray,
+                        true,
+                        cycle_idx,
+                    );
                     let b_arc = Arc::clone(&baselines);
                     let r_arc = Arc::clone(&refreshing);
                     let p_clone = proxy.clone();
@@ -1542,7 +1600,7 @@ mod tests {
                 providers: vec![],
             },
         };
-        let (rgba, w, h) = render_square_icon_rgba(&snap, &cfg);
+        let (rgba, w, h) = render_square_icon_rgba(&snap, &cfg, 0);
         assert_eq!((w, h), (64, 64));
         assert_eq!(rgba.len(), 64 * 64 * 4);
         let non_empty = rgba
@@ -1558,7 +1616,7 @@ mod tests {
             tray_icon_tps: true,
             ..cfg
         };
-        let (rgba_tps, w2, h2) = render_square_icon_rgba(&snap, &cfg_tps);
+        let (rgba_tps, w2, h2) = render_square_icon_rgba(&snap, &cfg_tps, 0);
         assert_eq!((w2, h2), (64, 64));
         let bottom_white = rgba_tps[(33 * 64 * 4)..]
             .as_chunks::<4>()
@@ -1569,6 +1627,20 @@ mod tests {
         assert!(
             bottom_white > 100,
             "expected crisp white TPS digits in lower half when tray_icon_tps=true"
+        );
+
+        // Multi-model auto-cycling alternates cleanly between full-size active provider icons
+        let mut multi_snap = snap.clone();
+        let mut claude = snap.providers[0].clone();
+        claude.id = ProviderId::Claude;
+        claude.latest_end = 90.0;
+        claude.win5_tps = Some(98.0);
+        multi_snap.providers.push(claude);
+        let (frame0, _, _) = render_square_icon_rgba(&multi_snap, &cfg_tps, 0);
+        let (frame1, _, _) = render_square_icon_rgba(&multi_snap, &cfg_tps, 1);
+        assert_ne!(
+            frame0, frame1,
+            "expected multi-model cycle frames to alternate provider icons"
         );
     }
 }

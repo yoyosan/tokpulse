@@ -35,7 +35,12 @@ brew install yoyosan/tap/tokpulse
 git clone https://github.com/yoyosan/tokpulse.git && cd tokpulse/packaging/aur/tokpulse-bin && makepkg -si
 ```
 
-**Windows:** Download `tokpulse-v*-x86_64-pc-windows-msvc.zip` from [GitHub Releases](https://github.com/yoyosan/tokpulse/releases/latest), extract `tokpulse.exe`, and add it to your `PATH`.
+**Windows (PowerShell 1-line installer with SHA-256 verification, no admin/UAC required):**
+```powershell
+irm https://raw.githubusercontent.com/yoyosan/tokpulse/main/install.ps1 | iex
+```
+
+*(Or download `tokpulse-v*-x86_64-pc-windows-msvc.zip` manually from [GitHub Releases](https://github.com/yoyosan/tokpulse/releases/latest), extract `tokpulse.exe`, and add it to your `PATH`.)*
 
 <details>
 <summary><strong>Or Build from Source</strong> (requires Rust toolchain)</summary>
@@ -110,8 +115,8 @@ tokpulse watch --waybar --once
   2. Install the native Plasma 6 widget: `tokpulse plasma install`.
   3. Right-click your KDE panel → **Add Widgets…** → search **"TokPulse"** → drag it onto your panel. Click any provider in the popup to open its auto-refreshed offline HTML report, or right-click the widget → **Configure TokPulse…** to customize panel font size, max concurrent models (1–3), idle label, and refresh interval.
   4. *(Optional)* Once the Plasma widget is active, click **Hide System Tray Icon** directly from the systray menu (or toggle **Show System Tray Icon** off in Settings / run `tokpulse tray --no-tray`) to remove the duplicate tray icon completely. The daemon keeps feeding the Plasma widget and OS alerts, and you can re-open Settings anytime with `tokpulse settings`.
-- **Other Linux Desktops (GNOME, XFCE, Cinnamon, etc.):**
-  - Run `tokpulse autostart install` (uses native `StatusNotifierItem` / `ksni` with hover tooltips). Open **Settings…** (`Ctrl+,`) and enable **Systray Icon TPS Digits (Linux / Windows)** to render smooth anti-aliased live TPS inside the square tray icon.
+- **Other Linux Desktops (GNOME, XFCE, Cinnamon, etc.) & Windows 10/11:**
+  - Run `tokpulse autostart install` (on Windows, registers a headless `conhost.exe --headless` Startup entry with zero console window flashing and starts the tray daemon immediately; on Linux, uses native `StatusNotifierItem` / `ksni` with hover tooltips). Open **Settings…** (`Ctrl+,`) and enable **Systray Icon TPS Digits (Linux / Windows)** to render full-size brand icons with crisp anti-aliased live TPS badges that smoothly auto-cycle across concurrent active models.
 - **Hyprland / Sway (Waybar):**
   - Point a Waybar `custom/tokpulse` module at `tokpulse watch --waybar --once` (`"return-type": "json"`, `"interval": 3`).
 
@@ -249,7 +254,7 @@ When a coding session feels slow, TokPulse splits your time into three buckets:
 
 - [x] **Phase 1:** Rust core engine, cross-platform provider adapters, 4-way diagnosis, offline HTML reports, CLI (`doctor`, `summary`, `report`)
 - [x] **Phase 2:** Native cross-platform system tray, multi-model side-by-side bar, live Settings UI, SQLite warehouse (`history.db`), 5h blocks & daily CLI, Smart OS notifications, DeepSeek & OpenCode adapters, custom `pricing.toml`, `tokpulse watch` TUI + Waybar JSON, cross-platform `autostart`, CI + `cargo-deny`
-- [x] **Phase 3:** Automated multi-OS GitHub Releases (macOS arm64/x86_64, Linux x86_64, Windows x86_64 + `SHA256SUMS.txt`), 1-line `install.sh`, and Homebrew formula (`Formula/tokpulse.rb`)
+- [x] **Phase 3:** Automated multi-OS GitHub Releases (macOS arm64/x86_64, Linux x86_64, Windows x86_64 + `SHA256SUMS.txt`), 1-line `install.sh` & `install.ps1`, Homebrew formula (`Formula/tokpulse.rb`), and AUR `PKGBUILD`
 - [ ] **Phase 4:** More community adapters (Cursor, Cline, Windsurf, Aider) — see [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## License

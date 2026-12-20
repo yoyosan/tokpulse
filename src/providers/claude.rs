@@ -59,6 +59,15 @@ fn project_of(root: &Path, path: &Path) -> String {
             }
         }
     }
+    // Windows Claude Code encodes `C:\Users\alice\Work\repo` as `C--Users-alice-Work-repo`
+    if let Some(idx) = s.find("--Users-") {
+        if idx == 1 && s.as_bytes()[0].is_ascii_alphabetic() {
+            let rest = &s[idx + "--Users-".len()..];
+            if let Some((_, tail)) = rest.split_once('-') {
+                s = tail.to_string();
+            }
+        }
+    }
     let clean = s
         .replace("--claude-worktrees-", " ⎇ ")
         .trim_matches('-')
@@ -285,5 +294,26 @@ mod tests {
         assert_eq!(recs[1].request_id, "req_multi");
         assert_eq!(recs[1].output_tokens, 500);
         assert!(recs[1].first_block.is_some());
+    }
+
+    #[test]
+    fn claude_project_of_strips_unix_and_windows_user_prefixes() {
+        let root = Path::new("/tmp/projects");
+        assert_eq!(
+            project_of(
+                root,
+                &root.join("C--Users-alice-Work-tokpulse").join("s.jsonl")
+            ),
+            "tokpulse"
+        );
+        assert_eq!(
+            project_of(
+                root,
+                &root
+                    .join("C--Users-alice-Work-tokpulse--claude-worktrees-win10")
+                    .join("s.jsonl")
+            ),
+            "Work-tokpulse ⎇ win10"
+        );
     }
 }

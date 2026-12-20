@@ -199,7 +199,7 @@ impl LiveSnapshot {
                 "base_7d": p.base_7d.map(|v| v.round() as u64),
                 "prompt_kps": p.prompt_tps_med.map(|v| (v / 1e3).round() as u64),
                 "meta_line": meta_parts.join(" · "),
-                "report_url": format!("file://{}", report_path.display()),
+                "report_url": path_to_file_url(&report_path),
                 "health_color": health_color(p),
                 "badge": p.diagnosis.as_ref().map(|d| d.badge).unwrap_or(""),
                 "headline": p.diagnosis.as_ref().map(|d| d.headline.as_str()).unwrap_or(""),
@@ -264,7 +264,7 @@ impl LiveSnapshot {
             "verdict_detail": verdict.map(|d| d.detail.as_str()).unwrap_or(""),
             "burn30_line": format!("30m burn: {} tok (~${:.2})", fmt_tokens(filtered.total_burn30_tokens), filtered.total_burn30_usd),
             "block_line": block_line,
-            "compare_url": format!("file://{}", compare_path.display()),
+            "compare_url": path_to_file_url(&compare_path),
             "active": active.iter().map(|p| to_json(p)).collect::<Vec<_>>(),
             "providers": filtered.providers.iter().map(to_json).collect::<Vec<_>>(),
         });
@@ -386,6 +386,58 @@ impl LiveSnapshot {
 
     pub fn tooltip(&self) -> String {
         self.tooltip_for(&TokPulseConfig::default())
+    }
+
+    /// System tray hover tooltip: on Windows, `NOTIFYICONDATAW.szTip` is capped at
+    /// 127 UTF-16 code units, so we emit a concise 2–3 line summary instead of clipping
+    /// mid-sentence. macOS and Linux keep the full multi-line tooltip.
+    pub fn tray_tooltip_for(&self, cfg: &TokPulseConfig) -> String {
+        #[cfg(target_os = "windows")]
+        {
+            self.windows_tooltip_for(cfg)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            self.tooltip_for(cfg)
+        }
+    }
+
+    #[cfg(any(target_os = "windows", test))]
+    fn windows_tooltip_for(&self, cfg: &TokPulseConfig) -> String {
+        const WIN_TIP_MAX_UTF16: usize = 127;
+        let mut lines = Vec::new();
+        if let Some(st) = self.active_state() {
+            lines.push(format!(
+                "TokPulse — {} ({})",
+                st.id.display_name(),
+                self.bar_title_for(cfg)
+            ));
+            if let Some(diag) = &st.diagnosis {
+                lines.push(format!("{} {}", diag.badge, diag.headline));
+            }
+            let active = self.active_providers();
+            if active.len() > 1 {
+                let peers: Vec<String> = active
+                    .iter()
+                    .map(|p| {
+                        let s = p
+                            .win5_tps
+                            .or(p.last_tps)
+                            .map(|v| format!("{v:.0}"))
+                            .unwrap_or_else(|| "–".into());
+                        format!("{} {s}", p.id.glyph())
+                    })
+                    .collect();
+                lines.push(peers.join(" · "));
+            }
+        } else {
+            lines.push("TokPulse — Idle (last 5m)".to_string());
+            let names: Vec<&str> = self.providers.iter().map(|p| p.id.display_name()).collect();
+            if !names.is_empty() {
+                lines.push(names.join(" · "));
+            }
+        }
+        truncate_utf16(&lines.join("\n"), WIN_TIP_MAX_UTF16)
     }
 
     pub fn tooltip_for(&self, cfg: &TokPulseConfig) -> String {
@@ -646,6 +698,37 @@ pub fn fmt_tokens(n: u64) -> String {
     }
 }
 
+fn path_to_file_url(path: &std::path::Path) -> String {
+    let raw = path.to_string_lossy();
+    let normalized = raw.replace('\\', "/");
+    if normalized.starts_with('/') {
+        format!("file://{normalized}")
+    } else {
+        format!("file:///{normalized}")
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn truncate_utf16(s: &str, max_units: usize) -> String {
+    if s.encode_utf16().count() <= max_units {
+        return s.to_string();
+    }
+    let budget = max_units.saturating_sub(1); // reserve 1 UTF-16 unit for '…'
+    let mut used = 0usize;
+    let mut end_byte = 0usize;
+    for (idx, ch) in s.char_indices() {
+        let len = ch.len_utf16();
+        if used + len > budget {
+            break;
+        }
+        used += len;
+        end_byte = idx + ch.len_utf8();
+    }
+    let mut out = s[..end_byte].trim_end().to_string();
+    out.push('…');
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -751,5 +834,38 @@ mod tests {
         assert_eq!(fmt_tokens(12_500), "12.5k");
         assert_eq!(fmt_tokens(3_400_000), "3.4M");
         assert_eq!(fmt_tokens(2_500_000_000), "2.50B");
+    }
+
+    #[test]
+    fn formats_file_urls_for_unix_and_windows() {
+        assert_eq!(
+            path_to_file_url(std::path::Path::new(
+                "/home/alice/.tokpulse/reports/compare.html"
+            )),
+            "file:///home/alice/.tokpulse/reports/compare.html"
+        );
+        assert_eq!(
+            path_to_file_url(std::path::Path::new(
+                r"C:\Users\alice\.tokpulse\reports\compare.html"
+            )),
+            "file:///C:/Users/alice/.tokpulse/reports/compare.html"
+        );
+    }
+
+    #[test]
+    fn truncates_windows_tooltip_within_utf16_limit() {
+        // Emoji '🟢' takes 2 UTF-16 code units; ensure we never exceed limit or split surrogates.
+        let long = format!("TokPulse — Gemini (88 t/s)\n🟢 {}", "a".repeat(200));
+        let clipped = truncate_utf16(&long, 127);
+        assert!(clipped.encode_utf16().count() <= 127);
+        assert!(clipped.ends_with('…'));
+
+        let snap = mk_snap(vec![
+            mk_provider_state(ProviderId::Claude, true, 120.0, 90.0, 300.0),
+            mk_provider_state(ProviderId::Gemini, true, 94.0, 80.0, 200.0),
+        ]);
+        let tip = snap.windows_tooltip_for(&TokPulseConfig::default());
+        assert!(tip.encode_utf16().count() <= 127);
+        assert!(tip.contains("TokPulse"));
     }
 }
