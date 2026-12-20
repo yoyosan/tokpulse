@@ -10,6 +10,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **1-click Settings button in the KDE Plasma 6 widget popup**: Added a **Settings** button right beside **Comparison Report** in the Plasmoid popup so users with the system tray icon hidden can open the live Settings UI directly without a terminal.
 - **Refresh Reports button & tab deduplication in Settings UI**: Added `POST /api/reports/refresh` and a **Refresh Reports** button under *Local SQLite Warehouse* for on-demand offline HTML dashboard regeneration when running tray-less, plus `BroadcastChannel` tab deduplication and live cross-tab config sync.
 
+### Fixed
+- **Claude Code glyph color on Linux/KDE**: Replaced `✳` (`U+2733`, which Qt/Noto Color Emoji rendered as a green square button ignoring `#d97757` terracotta tinting) with non-emoji `✽` (`U+273D`).
+
 ### Security
 - **Hardened `127.0.0.1:47621/live.json` endpoint**: Enforced strict loopback `Host` validation (`127.0.0.1:47621` / `localhost:47621`), rejected requests with `Origin` or cross-site `Sec-Fetch-Site` headers (`403 Forbidden`), and kept `settings_url` strictly in memory (never written to `~/.tokpulse/live.json` on disk).
 
@@ -88,6 +91,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Offline HTML dashboards (`tokpulse report`)**: Self-contained **Apache ECharts 6.1.0** per-provider and all-providers comparison dashboards with 1-click switcher navbar, click-to-sort columns, plain-English column tooltips, and `default-src 'none'` CSP.
 - **Persistent SQLite warehouse (`~/.tokpulse/history.db`)**: Preserves metadata-only history, powers instant 7-day baselines, 5-hour rolling block tracking (`tokpulse blocks`), daily rollups (`tokpulse daily`), and formula-safe CSV export.
 - **CLI & ecosystem tools**: `tokpulse doctor`, `tokpulse summary`, `tokpulse watch` (live TUI + `--waybar` JSON output), `tokpulse autostart` (macOS LaunchAgent / Linux `systemd --user` / Windows Startup), Smart OS notifications, `README.md` plain-English glossary, CI (`rustfmt`, `clippy -D warnings`, `cargo-deny`), unit & integration tests, and multi-OS GitHub Release workflow.
+
+### Fixed
+- **Claude Code glyph color on Linux/KDE**: Replaced `✳` (`U+2733`, which Qt/Noto Color Emoji rendered as a green square button ignoring `#d97757` terracotta tinting) with non-emoji `✽` (`U+273D`).
 
 ### Security
 - Hardened loopback Settings HTTP server (Host/Origin validation, CSPRNG token, concurrency & size limits), `0700`/`0600` local state permissions, RFC 4180 formula-safe CSV export, `SQLITE_OPEN_READ_ONLY` agent log reads, and `rusqlite 0.44` upgrade (CVE-2026-119375).

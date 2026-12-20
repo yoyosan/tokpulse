@@ -62,7 +62,7 @@ impl ProviderId {
 
     pub fn glyph(&self) -> &'static str {
         match self {
-            Self::Claude => "✳",
+            Self::Claude => "✽",
             Self::Gemini => "✦",
             Self::Codex => "⬢",
             Self::DeepSeek => "D",
