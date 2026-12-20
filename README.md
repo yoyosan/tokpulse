@@ -43,24 +43,32 @@ irm https://raw.githubusercontent.com/yoyosan/tokpulse/main/install.ps1 | iex
 *(Or download `tokpulse-v*-x86_64-pc-windows-msvc.zip` manually from [GitHub Releases](https://github.com/yoyosan/tokpulse/releases/latest), extract `tokpulse.exe`, and add it to your `PATH`.)*
 
 <details>
-<summary><strong>Or Build from Source</strong> (requires Rust toolchain)</summary>
+<summary><strong>Or Build from Source</strong> (requires Rust toolchain — macOS, Windows, Linux)</summary>
 
-> **Linux prerequisite:** install GTK3 headers before building:
-> ```bash
-> # Debian / Ubuntu
-> sudo apt-get install -y libgtk-3-dev libxdo-dev
->
-> # Arch / CachyOS
-> sudo pacman -S --needed gtk3 xdotool
-> ```
+**Prerequisites:**
+- **macOS:** Xcode Command Line Tools (`xcode-select --install`) and Rust (`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`).
+- **Windows:** Rust and Visual Studio C++ Build Tools (for linking & bundled SQLite):
+  ```powershell
+  winget install --id Rustlang.Rustup -e
+  winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+  ```
+- **Linux:** Rust plus GTK3 & xdotool headers:
+  ```bash
+  # Debian / Ubuntu
+  sudo apt-get install -y libgtk-3-dev libxdo-dev
 
+  # Arch / CachyOS
+  sudo pacman -S --needed gtk3 xdotool
+  ```
+
+**Build:**
 ```bash
 git clone https://github.com/yoyosan/tokpulse.git
 cd tokpulse
 cargo build --release
 ```
 
-The single ~3 MB binary is at `./target/release/tokpulse`.
+The single ~3–4 MB binary is at `./target/release/tokpulse` (macOS / Linux) or `.\target\release\tokpulse.exe` (Windows).
 
 </details>
 
