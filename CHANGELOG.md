@@ -4,7 +4,7 @@ All notable changes to **TokPulse** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.6] - 2026-12-20
 
 ### Added
 - **1-click Settings button in the KDE Plasma 6 widget popup**: Added a **Settings** button right beside **Comparison Report** in the Plasmoid popup so users with the system tray icon hidden can open the live Settings UI directly without a terminal.
@@ -95,6 +95,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Security
 - Hardened loopback Settings HTTP server (Host/Origin validation, CSPRNG token, concurrency & size limits), `0700`/`0600` local state permissions, RFC 4180 formula-safe CSV export, `SQLITE_OPEN_READ_ONLY` agent log reads, and `rusqlite 0.44` upgrade (CVE-2026-119375).
 
+[0.1.6]: https://github.com/yoyosan/tokpulse/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/yoyosan/tokpulse/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/yoyosan/tokpulse/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/yoyosan/tokpulse/compare/v0.1.2...v0.1.3

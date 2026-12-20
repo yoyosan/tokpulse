@@ -1,6 +1,6 @@
 [package]
 name = "tokpulse"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2021"
 description = "100% local, cross-platform AI coding agent throughput, prompt-processing & model-vs-harness bottleneck monitor"
 license = "MIT"
