@@ -300,6 +300,7 @@ impl LiveSnapshot {
         let compare_path = db::state_dir().join("reports").join("compare.html");
 
         let payload = serde_json::json!({
+            "version": env!("CARGO_PKG_VERSION"),
             "updated_at": now,
             "multi_model_bar": cfg.multi_model_bar,
             "colorful_icons": cfg.colorful_icons,

@@ -368,6 +368,15 @@ PlasmoidItem {
                     }
                 }
             }
+
+            PlasmaComponents.Label {
+                visible: !!(!root.isStale && root.liveData && root.liveData.version)
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignRight
+                text: (root.liveData && root.liveData.version) ? ("TokPulse v" + root.liveData.version) : ""
+                color: Kirigami.Theme.disabledTextColor
+                font.pixelSize: 10
+            }
         }
     }
 }

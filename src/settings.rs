@@ -224,7 +224,9 @@ fn handle_conn<F>(
 
     match (req.method.as_str(), path) {
         ("GET", "/") => {
-            let html = SETTINGS_HTML.replace("__TOKEN__", expected_token);
+            let html = SETTINGS_HTML
+                .replace("__TOKEN__", expected_token)
+                .replace("__VERSION__", env!("CARGO_PKG_VERSION"));
             write_response(&mut stream, "200 OK", "text/html; charset=utf-8", &html);
         }
         ("GET", "/api/config") => {

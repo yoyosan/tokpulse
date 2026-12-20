@@ -999,6 +999,12 @@ impl MenuHandles {
             true,
             Some(Accelerator::new(m, Code::KeyQ)),
         ));
+        let _ = menu.append(&PredefinedMenuItem::separator());
+        let _ = menu.append(&MenuItem::new(
+            format!("TokPulse v{}", env!("CARGO_PKG_VERSION")),
+            false,
+            None,
+        ));
 
         #[cfg(target_os = "macos")]
         let ns_menu_ptr = {
