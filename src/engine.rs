@@ -95,14 +95,46 @@ pub fn wall_effective(recs: &[&RequestRecord]) -> (Option<f64>, usize) {
     )
 }
 
+/// Lightweight UI/plan/bookkeeping tools that complete in milliseconds and should not
+/// absorb wall-clock duration when batched in parallel with real execution tools.
+fn is_instant_meta_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "TodoWrite"
+            | "TaskCreate"
+            | "TaskUpdate"
+            | "TaskList"
+            | "TaskGet"
+            | "ToolSearch"
+            | "update_plan"
+            | "update_focus"
+            | "update_steps"
+            | "mcp__ccd_turn__update_plan"
+            | "mcp__ccd_turn__wrap_up"
+    ) || name.ends_with("__update_plan")
+        || name.ends_with("__wrap_up")
+}
+
 /// Attribute tool execution time to specific tool names, sorted slowest first.
 pub fn slowest_tools(recs: &[&RequestRecord]) -> Vec<(String, f64)> {
     let mut map: HashMap<String, f64> = HashMap::new();
     for r in recs {
         if r.tool_exec_sec > 0.1 && !r.prev_tools.is_empty() {
-            let share = r.tool_exec_sec / r.prev_tools.len() as f64;
-            for t in &r.prev_tools {
-                *map.entry(t.clone()).or_default() += share;
+            let substantive: Vec<&String> = r
+                .prev_tools
+                .iter()
+                .filter(|t| !is_instant_meta_tool(t))
+                .collect();
+            if !substantive.is_empty() {
+                let share = r.tool_exec_sec / substantive.len() as f64;
+                for t in substantive {
+                    *map.entry(t.clone()).or_default() += share;
+                }
+            } else {
+                let share = r.tool_exec_sec / r.prev_tools.len() as f64;
+                for t in &r.prev_tools {
+                    *map.entry(t.clone()).or_default() += share;
+                }
             }
         }
     }
@@ -385,6 +417,28 @@ mod tests {
         let d = diagnose_window(ProviderId::Claude, &[&r1], &base).unwrap();
         assert_eq!(d.category, "tools_harness");
         assert!(d.headline.contains("run_command"));
+    }
+
+    #[test]
+    fn slowest_tools_excludes_instant_meta_tools_in_parallel_batches() {
+        let r_mixed = mk_req(
+            0.0,
+            5.0,
+            500,
+            60.0,
+            &["Bash", "mcp__ccd_turn__update_plan", "TodoWrite"],
+        );
+        let top = slowest_tools(&[&r_mixed]);
+        assert_eq!(top.len(), 1);
+        assert_eq!(top[0].0, "Bash");
+        assert!((top[0].1 - 60.0).abs() < 1e-6);
+
+        // If a turn only ran a metadata tool, still attribute it rather than dropping time
+        let r_solo = mk_req(10.0, 12.0, 200, 2.0, &["mcp__ccd_turn__update_plan"]);
+        let solo = slowest_tools(&[&r_solo]);
+        assert_eq!(solo.len(), 1);
+        assert_eq!(solo[0].0, "mcp__ccd_turn__update_plan");
+        assert!((solo[0].1 - 2.0).abs() < 1e-6);
     }
 
     #[test]

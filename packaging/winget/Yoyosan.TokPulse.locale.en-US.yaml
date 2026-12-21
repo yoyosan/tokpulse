@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.9.0.schema.json
+PackageIdentifier: Yoyosan.TokPulse
+PackageVersion: 0.1.7
+PackageLocale: en-US
+Publisher: Marius P.
+PublisherUrl: https://github.com/yoyosan
+PublisherSupportUrl: https://github.com/yoyosan/tokpulse/issues
+PackageName: TokPulse
+PackageUrl: https://github.com/yoyosan/tokpulse
+License: MIT
+LicenseUrl: https://github.com/yoyosan/tokpulse/blob/main/LICENSE
+ShortDescription: 100% local, zero-telemetry AI coding agent throughput, prompt-processing & model-vs-harness bottleneck monitor.
+Description: >-
+  TokPulse is a 100% local, zero-telemetry, single-binary Rust monitor and offline analytics suite
+  for AI coding agents (Claude Code, Gemini / Antigravity, Codex / ChatGPT, DeepSeek, Kimi Code,
+  ZCode / GLM, and OpenCode). It reads existing local logs with no proxy or API keys to provide live
+  token throughput, prompt-processing speed, 4-way model-vs-harness bottleneck diagnosis, persistent
+  SQLite history, and strictly offline Apache ECharts 6 HTML dashboards.
+Tags:
+  - ai
+  - cli
+  - developer-tools
+  - llm
+  - monitor
+  - rust
+  - throughput
+ReleaseNotesUrl: https://github.com/yoyosan/tokpulse/releases/tag/v0.1.7
+ManifestType: defaultLocale
+ManifestVersion: 1.9.0

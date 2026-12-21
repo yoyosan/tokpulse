@@ -40,7 +40,12 @@ git clone https://github.com/yoyosan/tokpulse.git && cd tokpulse/packaging/aur/t
 irm https://raw.githubusercontent.com/yoyosan/tokpulse/main/install.ps1 | iex
 ```
 
-*(Or download `tokpulse-v*-x86_64-pc-windows-msvc.zip` manually from [GitHub Releases](https://github.com/yoyosan/tokpulse/releases/latest), extract `tokpulse.exe`, and add it to your `PATH`.)*
+**Windows (Scoop):**
+```powershell
+scoop install https://raw.githubusercontent.com/yoyosan/tokpulse/main/packaging/scoop/tokpulse.json
+```
+
+*(Winget v1.9 manifests are also in [`packaging/winget`](packaging/winget), or download `tokpulse-v*-x86_64-pc-windows-msvc.zip` manually from [GitHub Releases](https://github.com/yoyosan/tokpulse/releases/latest).)*
 
 <details>
 <summary><strong>Or Build from Source</strong> (requires Rust toolchain — macOS, Windows, Linux)</summary>
