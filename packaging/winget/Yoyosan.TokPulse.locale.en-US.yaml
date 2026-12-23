@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.9.0.schema.json
 PackageIdentifier: Yoyosan.TokPulse
-PackageVersion: 0.1.7
+PackageVersion: 0.1.8
 PackageLocale: en-US
 Publisher: Marius P.
 PublisherUrl: https://github.com/yoyosan
@@ -24,6 +24,6 @@ Tags:
   - monitor
   - rust
   - throughput
-ReleaseNotesUrl: https://github.com/yoyosan/tokpulse/releases/tag/v0.1.7
+ReleaseNotesUrl: https://github.com/yoyosan/tokpulse/releases/tag/v0.1.8
 ManifestType: defaultLocale
 ManifestVersion: 1.9.0

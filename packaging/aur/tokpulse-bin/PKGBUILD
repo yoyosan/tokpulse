@@ -1,12 +1,12 @@
 # Maintainer: Marius P <contact@handcraftsoftware.ro>
 pkgname=tokpulse-bin
-pkgver=0.1.7
+pkgver=0.1.8
 pkgrel=1
 pkgdesc="100% local, zero-telemetry AI coding agent throughput & bottleneck monitor (pre-built binary)"
 arch=('x86_64')
 url="https://github.com/yoyosan/tokpulse"
 license=('MIT')
-depends=('gtk3' 'dbus' 'gcc-libs' 'glibc')
+depends=('gcc-libs' 'glibc')
 optdepends=(
   'plasma-workspace: native KDE Plasma 6 panel widget (run tokpulse plasma install)'
   'libnotify: desktop throttle & KV-cache bust notifications'
@@ -15,7 +15,7 @@ provides=('tokpulse')
 conflicts=('tokpulse')
 options=('!strip' '!debug')
 source=("${pkgname}-${pkgver}.tar.gz::https://github.com/yoyosan/tokpulse/releases/download/v${pkgver}/tokpulse-v${pkgver}-x86_64-unknown-linux-gnu.tar.gz")
-sha256sums=('bd6fce5e829a4133768c4c2c7e8308f3aa0383acfeb80b4f870fdb9daa313b59')
+sha256sums=('0b751e35771de4a55c8ed6327e3e5efdbe4ae34c35e22ec7d55a0aa3ef791950')
 
 package() {
   install -Dm755 "${srcdir}/tokpulse" "${pkgdir}/usr/bin/tokpulse"
