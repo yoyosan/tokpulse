@@ -38,13 +38,21 @@ fn xml_escape(s: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 fn systemd_quote(s: &str) -> String {
     let escaped = s
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace('%', "%%");
     format!("\"{escaped}\"")
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn linux_systemd_unit(exe: &std::path::Path) -> String {
+    format!(
+        "[Unit]\nDescription=TokPulse AI Throughput Monitor\nPartOf=graphical-session.target\nAfter=graphical-session.target\n\n[Service]\nExecStart={} tray\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=graphical-session.target\n",
+        systemd_quote(&exe.display().to_string())
+    )
 }
 
 #[cfg(target_os = "macos")]
@@ -148,10 +156,7 @@ fn linux_autostart(action: AutostartAction) -> Result<(), String> {
         AutostartAction::Install => {
             let exe = current_exe_path()?;
             std::fs::create_dir_all(&unit_dir).map_err(|e| e.to_string())?;
-            let unit = format!(
-                "[Unit]\nDescription=TokPulse AI Throughput Monitor\nAfter=graphical-session.target\n\n[Service]\nExecStart={} tray\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=graphical-session.target\n",
-                systemd_quote(&exe.display().to_string())
-            );
+            let unit = linux_systemd_unit(&exe);
             std::fs::write(&unit_path, unit).map_err(|e| e.to_string())?;
             let reload = Command::new("systemctl")
                 .args(["--user", "daemon-reload"])
@@ -305,5 +310,14 @@ mod tests {
             cmd,
             r#"conhost.exe --headless "C:\Users\Alice Smith\AppData\Local\tokpulse\bin\tokpulse.exe" tray"#
         );
+    }
+
+    #[test]
+    fn linux_systemd_unit_binds_to_graphical_session() {
+        let unit = linux_systemd_unit(std::path::Path::new("/home/alice/.local/bin/tokpulse"));
+        assert!(unit.contains("PartOf=graphical-session.target\n"));
+        assert!(unit.contains("After=graphical-session.target\n"));
+        assert!(unit.contains("ExecStart=\"/home/alice/.local/bin/tokpulse\" tray\n"));
+        assert!(unit.contains("WantedBy=graphical-session.target\n"));
     }
 }

@@ -11,8 +11,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
+#[cfg(not(target_os = "linux"))]
 use tao::event::Event;
-use tao::event_loop::{ControlFlow, EventLoopBuilder};
+#[cfg(not(target_os = "linux"))]
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 #[cfg(target_os = "macos")]
 use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
 use tray_icon::menu::accelerator::{Accelerator, Code, Modifiers};
@@ -26,6 +28,27 @@ enum UserEvent {
     Snapshot(LiveSnapshot),
     ConfigChanged(TokPulseConfig),
     MenuAction(String),
+}
+
+#[derive(Clone)]
+struct EventSender {
+    #[cfg(target_os = "linux")]
+    tx: std::sync::mpsc::Sender<UserEvent>,
+    #[cfg(not(target_os = "linux"))]
+    proxy: EventLoopProxy<UserEvent>,
+}
+
+impl EventSender {
+    fn send_event(&self, ev: UserEvent) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            self.tx.send(ev).is_ok()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.proxy.send_event(ev).is_ok()
+        }
+    }
 }
 
 const ID_OPEN_COMPARE: &str = "open_compare";
@@ -1209,7 +1232,11 @@ struct ActiveTray {
     handles: MenuHandles,
 }
 
-fn build_active_tray(snap: &LiveSnapshot, cfg: &TokPulseConfig, cycle_idx: usize) -> ActiveTray {
+fn build_active_tray(
+    snap: &LiveSnapshot,
+    cfg: &TokPulseConfig,
+    cycle_idx: usize,
+) -> Option<ActiveTray> {
     let filtered = snap.filtered_for(cfg);
     let widget_active = crate::live::is_widget_active();
     let (menu, mut handles) = MenuHandles::build(snap, cfg, widget_active);
@@ -1243,8 +1270,13 @@ fn build_active_tray(snap: &LiveSnapshot, cfg: &TokPulseConfig, cycle_idx: usize
     }
 
     handles.last_tray_icon_key = tray_icon_cache_key(&filtered, cfg, cycle_idx);
-    let icon = builder.build().expect("failed to create system tray icon");
-    ActiveTray { icon, handles }
+    match builder.build() {
+        Ok(icon) => Some(ActiveTray { icon, handles }),
+        Err(e) => {
+            eprintln!("tokpulse: system tray unavailable ({e}); continuing without tray icon");
+            None
+        }
+    }
 }
 
 fn sync_tray_state(
@@ -1260,15 +1292,19 @@ fn sync_tray_state(
         *active_tray = None;
         return;
     }
-    let tray = active_tray.get_or_insert_with(|| build_active_tray(snap, cfg, cycle_idx));
-    apply_tray_state(
-        &tray.icon,
-        &mut tray.handles,
-        snap,
-        cfg,
-        refreshing,
-        cycle_idx,
-    );
+    if active_tray.is_none() {
+        *active_tray = build_active_tray(snap, cfg, cycle_idx);
+    }
+    if let Some(tray) = active_tray.as_mut() {
+        apply_tray_state(
+            &tray.icon,
+            &mut tray.handles,
+            snap,
+            cfg,
+            refreshing,
+            cycle_idx,
+        );
+    }
 }
 
 fn apply_tray_state(
@@ -1320,18 +1356,164 @@ fn apply_tray_state(
     handles.update(&filtered, cfg, refreshing);
 }
 
-pub fn run_tray(poll_secs_override: Option<u64>, no_tray: bool) {
-    #[allow(unused_mut)]
-    let mut event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+struct TrayApp {
+    sender: EventSender,
+    cfg_shared: Arc<RwLock<TokPulseConfig>>,
+    baselines: Arc<RwLock<HashMap<ProviderId, HashMap<String, f64>>>>,
+    refreshing: Arc<AtomicBool>,
+    settings_url: Arc<RwLock<Option<String>>>,
+    active_tray: Option<ActiveTray>,
+    latest_snap: LiveSnapshot,
+    cfg: TokPulseConfig,
+    alerts: AlertManager,
+    no_tray: bool,
+    pending_ui_update: bool,
+    cycle_idx: usize,
+}
 
-    #[cfg(target_os = "macos")]
-    event_loop.set_activation_policy(ActivationPolicy::Accessory);
+impl TrayApp {
+    #[cfg(not(target_os = "linux"))]
+    fn flush_pending(&mut self, menu_open: bool) {
+        if self.pending_ui_update && !menu_open {
+            sync_tray_state(
+                &mut self.active_tray,
+                &self.latest_snap,
+                &self.cfg,
+                self.no_tray,
+                self.refreshing.load(Ordering::Relaxed),
+                self.cycle_idx,
+            );
+            self.pending_ui_update = false;
+        }
+    }
 
-    let proxy = event_loop.create_proxy();
+    /// Handles a single `UserEvent`. Returns `true` when the daemon should exit cleanly.
+    fn handle_event(&mut self, ev: UserEvent, menu_open: bool) -> bool {
+        match ev {
+            UserEvent::Snapshot(snap) => {
+                self.alerts.check_and_notify(&snap, &self.cfg);
+                self.latest_snap = snap;
+                self.cycle_idx = self.cycle_idx.wrapping_add(1);
+                if menu_open {
+                    self.pending_ui_update = true;
+                } else {
+                    sync_tray_state(
+                        &mut self.active_tray,
+                        &self.latest_snap,
+                        &self.cfg,
+                        self.no_tray,
+                        self.refreshing.load(Ordering::Relaxed),
+                        self.cycle_idx,
+                    );
+                    self.pending_ui_update = false;
+                }
+            }
+            UserEvent::ConfigChanged(next_cfg) => {
+                self.cfg = next_cfg;
+                if menu_open {
+                    self.pending_ui_update = true;
+                } else {
+                    sync_tray_state(
+                        &mut self.active_tray,
+                        &self.latest_snap,
+                        &self.cfg,
+                        self.no_tray,
+                        self.refreshing.load(Ordering::Relaxed),
+                        self.cycle_idx,
+                    );
+                    self.pending_ui_update = false;
+                }
+            }
+            UserEvent::MenuAction(id) => {
+                if id == ID_QUIT {
+                    self.active_tray = None;
+                    return true;
+                } else if id == ID_OPEN_SETTINGS {
+                    let mut url_guard = self.settings_url.write().unwrap();
+                    if url_guard.is_none() {
+                        let s_clone = self.sender.clone();
+                        *url_guard =
+                            spawn_settings_server(Arc::clone(&self.cfg_shared), move |next| {
+                                s_clone.send_event(UserEvent::ConfigChanged(next));
+                            });
+                    }
+                    if let Some(url) = url_guard.clone() {
+                        std::thread::spawn(move || {
+                            let _ = open::that(&url);
+                        });
+                    }
+                } else if id == ID_HIDE_TRAY {
+                    let mut next = self.cfg.clone();
+                    next.show_tray_icon = false;
+                    if crate::config::save_config(&next).is_ok() {
+                        if let Ok(mut w) = self.cfg_shared.write() {
+                            *w = next.clone();
+                        }
+                        self.cfg = next;
+                        sync_tray_state(
+                            &mut self.active_tray,
+                            &self.latest_snap,
+                            &self.cfg,
+                            self.no_tray,
+                            self.refreshing.load(Ordering::Relaxed),
+                            self.cycle_idx,
+                        );
+                        self.pending_ui_update = false;
+                    }
+                } else if id == ID_OPEN_COMPARE {
+                    std::thread::spawn(|| {
+                        let cmp = report_dir().join("compare.html");
+                        if is_report_stale(&cmp) {
+                            regenerate_reports();
+                        }
+                        let _ = open::that(&cmp);
+                    });
+                } else if let Some(slug) = id.strip_prefix("open_report:") {
+                    let slug = slug.to_string();
+                    std::thread::spawn(move || {
+                        let p = report_dir().join(format!("{slug}.html"));
+                        if is_report_stale(&p) {
+                            regenerate_reports();
+                        }
+                        let _ = open::that(&p);
+                    });
+                } else if id == ID_REFRESH_ALL && !self.refreshing.swap(true, Ordering::Relaxed) {
+                    sync_tray_state(
+                        &mut self.active_tray,
+                        &self.latest_snap,
+                        &self.cfg,
+                        self.no_tray,
+                        true,
+                        self.cycle_idx,
+                    );
+                    let b_arc = Arc::clone(&self.baselines);
+                    let r_arc = Arc::clone(&self.refreshing);
+                    let s_clone = self.sender.clone();
+                    std::thread::spawn(move || {
+                        let computed = compute_all_baselines();
+                        {
+                            let mut w = b_arc.write().unwrap();
+                            *w = computed;
+                        }
+                        regenerate_reports();
+                        r_arc.store(false, Ordering::Relaxed);
+                        let snap = {
+                            let r = b_arc.read().unwrap();
+                            collect_live_snapshot(&r)
+                        };
+                        s_clone.send_event(UserEvent::Snapshot(snap));
+                    });
+                }
+            }
+        }
+        false
+    }
+}
 
-    let menu_proxy = proxy.clone();
+fn init_tray_app(sender: EventSender, poll_secs_override: Option<u64>, no_tray: bool) -> TrayApp {
+    let menu_sender = sender.clone();
     MenuEvent::set_event_handler(Some(Arc::new(move |ev: MenuEvent| {
-        let _ = menu_proxy.send_event(UserEvent::MenuAction(ev.id.0));
+        menu_sender.send_event(UserEvent::MenuAction(ev.id.0));
     })));
 
     let mut initial_cfg = load_config();
@@ -1345,9 +1527,9 @@ pub fn run_tray(poll_secs_override: Option<u64>, no_tray: bool) {
     let refreshing = Arc::new(AtomicBool::new(false));
 
     // Loopback-only Settings server (shared between tray menu and Plasma widget Settings button)
-    let p_settings = proxy.clone();
+    let s_settings = sender.clone();
     let initial_settings_url = spawn_settings_server(Arc::clone(&cfg_shared), move |next| {
-        let _ = p_settings.send_event(UserEvent::ConfigChanged(next));
+        s_settings.send_event(UserEvent::ConfigChanged(next));
     });
     crate::live::set_live_settings_url(initial_settings_url.clone());
     let settings_url: Arc<RwLock<Option<String>>> = Arc::new(RwLock::new(initial_settings_url));
@@ -1359,8 +1541,8 @@ pub fn run_tray(poll_secs_override: Option<u64>, no_tray: bool) {
     initial_snap.write_live_json(&initial_cfg);
     crate::live::spawn_live_server();
 
-    let mut active_tray = if !no_tray && initial_cfg.show_tray_icon {
-        Some(build_active_tray(&initial_snap, &initial_cfg, 0))
+    let active_tray = if !no_tray && initial_cfg.show_tray_icon {
+        build_active_tray(&initial_snap, &initial_cfg, 0)
     } else {
         None
     };
@@ -1368,7 +1550,7 @@ pub fn run_tray(poll_secs_override: Option<u64>, no_tray: bool) {
     // Background polling thread (also watches ~/.tokpulse/config.json mtime for live reloads)
     let bg_baselines = Arc::clone(&baselines);
     let bg_cfg = Arc::clone(&cfg_shared);
-    let bg_proxy = proxy.clone();
+    let bg_sender = sender.clone();
     std::thread::spawn(move || {
         let computed = compute_all_baselines();
         {
@@ -1405,10 +1587,7 @@ pub fn run_tray(poll_secs_override: Option<u64>, no_tray: bool) {
                     let mut w = bg_cfg.write().unwrap();
                     *w = reloaded.clone();
                 }
-                if bg_proxy
-                    .send_event(UserEvent::ConfigChanged(reloaded))
-                    .is_err()
-                {
+                if !bg_sender.send_event(UserEvent::ConfigChanged(reloaded)) {
                     break;
                 }
             }
@@ -1417,7 +1596,7 @@ pub fn run_tray(poll_secs_override: Option<u64>, no_tray: bool) {
                 let r = bg_baselines.read().unwrap();
                 collect_live_snapshot(&r)
             };
-            if bg_proxy.send_event(UserEvent::Snapshot(snap)).is_err() {
+            if !bg_sender.send_event(UserEvent::Snapshot(snap)) {
                 break;
             }
             let sleep_s = bg_cfg.read().unwrap().poll_secs.max(1);
@@ -1425,150 +1604,70 @@ pub fn run_tray(poll_secs_override: Option<u64>, no_tray: bool) {
         }
     });
 
-    let mut latest_snap = initial_snap;
-    let mut cfg = initial_cfg;
-    let mut alerts = AlertManager::default();
-    let mut pending_ui_update = false;
-    let mut cycle_idx: usize = 0;
+    TrayApp {
+        sender,
+        cfg_shared,
+        baselines,
+        refreshing,
+        settings_url,
+        active_tray,
+        latest_snap: initial_snap,
+        cfg: initial_cfg,
+        alerts: AlertManager::default(),
+        no_tray,
+        pending_ui_update: false,
+        cycle_idx: 0,
+    }
+}
 
-    event_loop.run(move |event, _, control_flow| {
-        *control_flow = ControlFlow::Wait;
+pub fn run_tray(poll_secs_override: Option<u64>, no_tray: bool) {
+    #[cfg(target_os = "linux")]
+    {
+        // Linux uses ksni (pure DBus StatusNotifierItem) without GTK/Wayland display connections,
+        // preventing display-disconnect crashes and GTK init panics on logout/shutdown.
+        let (tx, rx) = std::sync::mpsc::channel::<UserEvent>();
+        let mut app = init_tray_app(EventSender { tx }, poll_secs_override, no_tray);
+        while let Ok(ev) = rx.recv() {
+            if app.handle_event(ev, false) {
+                break;
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        #[allow(unused_mut)]
+        let mut event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
 
         #[cfg(target_os = "macos")]
-        let menu_open = active_tray.is_some() && crate::macos_menu::is_menu_tracking();
-        #[cfg(not(target_os = "macos"))]
-        let menu_open = false;
+        event_loop.set_activation_policy(ActivationPolicy::Accessory);
 
-        match event {
-            Event::UserEvent(UserEvent::Snapshot(snap)) => {
-                alerts.check_and_notify(&snap, &cfg);
-                latest_snap = snap;
-                cycle_idx = cycle_idx.wrapping_add(1);
-                if menu_open {
-                    pending_ui_update = true;
-                } else {
-                    sync_tray_state(
-                        &mut active_tray,
-                        &latest_snap,
-                        &cfg,
-                        no_tray,
-                        refreshing.load(Ordering::Relaxed),
-                        cycle_idx,
-                    );
-                    pending_ui_update = false;
-                }
-            }
-            Event::UserEvent(UserEvent::ConfigChanged(next_cfg)) => {
-                cfg = next_cfg;
-                if menu_open {
-                    pending_ui_update = true;
-                } else {
-                    sync_tray_state(
-                        &mut active_tray,
-                        &latest_snap,
-                        &cfg,
-                        no_tray,
-                        refreshing.load(Ordering::Relaxed),
-                        cycle_idx,
-                    );
-                    pending_ui_update = false;
-                }
-            }
-            Event::MainEventsCleared => {
-                if pending_ui_update && !menu_open {
-                    sync_tray_state(
-                        &mut active_tray,
-                        &latest_snap,
-                        &cfg,
-                        no_tray,
-                        refreshing.load(Ordering::Relaxed),
-                        cycle_idx,
-                    );
-                    pending_ui_update = false;
-                }
-            }
-            Event::UserEvent(UserEvent::MenuAction(id)) => {
-                if id == ID_QUIT {
-                    *control_flow = ControlFlow::Exit;
-                } else if id == ID_OPEN_SETTINGS {
-                    let mut url_guard = settings_url.write().unwrap();
-                    if url_guard.is_none() {
-                        let p_clone = proxy.clone();
-                        *url_guard = spawn_settings_server(Arc::clone(&cfg_shared), move |next| {
-                            let _ = p_clone.send_event(UserEvent::ConfigChanged(next));
-                        });
+        let sender = EventSender {
+            proxy: event_loop.create_proxy(),
+        };
+        let mut app = init_tray_app(sender, poll_secs_override, no_tray);
+
+        event_loop.run(move |event, _, control_flow| {
+            *control_flow = ControlFlow::Wait;
+
+            #[cfg(target_os = "macos")]
+            let menu_open = app.active_tray.is_some() && crate::macos_menu::is_menu_tracking();
+            #[cfg(not(target_os = "macos"))]
+            let menu_open = false;
+
+            match event {
+                Event::UserEvent(ev) => {
+                    if app.handle_event(ev, menu_open) {
+                        *control_flow = ControlFlow::Exit;
                     }
-                    if let Some(url) = url_guard.clone() {
-                        std::thread::spawn(move || {
-                            let _ = open::that(&url);
-                        });
-                    }
-                } else if id == ID_HIDE_TRAY {
-                    let mut next = cfg.clone();
-                    next.show_tray_icon = false;
-                    if crate::config::save_config(&next).is_ok() {
-                        if let Ok(mut w) = cfg_shared.write() {
-                            *w = next.clone();
-                        }
-                        cfg = next;
-                        sync_tray_state(
-                            &mut active_tray,
-                            &latest_snap,
-                            &cfg,
-                            no_tray,
-                            refreshing.load(Ordering::Relaxed),
-                            cycle_idx,
-                        );
-                        pending_ui_update = false;
-                    }
-                } else if id == ID_OPEN_COMPARE {
-                    std::thread::spawn(|| {
-                        let cmp = report_dir().join("compare.html");
-                        if is_report_stale(&cmp) {
-                            regenerate_reports();
-                        }
-                        let _ = open::that(&cmp);
-                    });
-                } else if let Some(slug) = id.strip_prefix("open_report:") {
-                    let slug = slug.to_string();
-                    std::thread::spawn(move || {
-                        let p = report_dir().join(format!("{slug}.html"));
-                        if is_report_stale(&p) {
-                            regenerate_reports();
-                        }
-                        let _ = open::that(&p);
-                    });
-                } else if id == ID_REFRESH_ALL && !refreshing.swap(true, Ordering::Relaxed) {
-                    sync_tray_state(
-                        &mut active_tray,
-                        &latest_snap,
-                        &cfg,
-                        no_tray,
-                        true,
-                        cycle_idx,
-                    );
-                    let b_arc = Arc::clone(&baselines);
-                    let r_arc = Arc::clone(&refreshing);
-                    let p_clone = proxy.clone();
-                    std::thread::spawn(move || {
-                        let computed = compute_all_baselines();
-                        {
-                            let mut w = b_arc.write().unwrap();
-                            *w = computed;
-                        }
-                        regenerate_reports();
-                        r_arc.store(false, Ordering::Relaxed);
-                        let snap = {
-                            let r = b_arc.read().unwrap();
-                            collect_live_snapshot(&r)
-                        };
-                        let _ = p_clone.send_event(UserEvent::Snapshot(snap));
-                    });
                 }
+                Event::MainEventsCleared => {
+                    app.flush_pending(menu_open);
+                }
+                _ => {}
             }
-            _ => {}
-        }
-    });
+        });
+    }
 }
 
 #[cfg(test)]

@@ -57,14 +57,7 @@ scoop install https://raw.githubusercontent.com/yoyosan/tokpulse/main/packaging/
   winget install --id Rustlang.Rustup -e
   winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
   ```
-- **Linux:** Rust plus GTK3 & xdotool headers:
-  ```bash
-  # Debian / Ubuntu
-  sudo apt-get install -y libgtk-3-dev libxdo-dev
-
-  # Arch / CachyOS
-  sudo pacman -S --needed gtk3 xdotool
-  ```
+- **Linux:** Rust and a standard C toolchain (`build-essential` / `base-devel`, for bundled SQLite) — no GTK or X11 dev headers required.
 
 **Build:**
 ```bash
