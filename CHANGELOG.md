@@ -4,12 +4,16 @@ All notable changes to **TokPulse** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.8] - 2026-12-23
+
+### Added
+- **Windows Scoop & Winget v1.9 packaging**: Added `packaging/scoop/tokpulse.json` and `packaging/winget/` manifests for easy Windows installation and updates.
 
 ### Fixed
 - **Linux logout/shutdown crash loop (`src/autostart.rs`, `src/tray.rs`)**:
   - Added `PartOf=graphical-session.target` to the generated `systemd --user` `tokpulse.service` unit so systemd stops TokPulse cleanly when the graphical session ends instead of crash-looping after logout.
-  - Replaced `tao`/GTK3 on Linux with a pure `std::sync::mpsc` event loop (since Linux already uses pure-DBus `ksni`) and made tray initialization fall back gracefully instead of panicking — eliminating Wayland `Broken pipe` exits, `Failed to initialize GTK` panics, and all GTK3/X11 runtime library dependencies on Linux.
+  - Replaced `tao`/GTK3 on Linux with a pure `std::sync::mpsc` event loop (since Linux already uses pure-DBus `ksni`) and made tray initialization fall back gracefully instead of panicking — eliminating Wayland `Broken pipe` exits, `Failed to initialize GTK` panics, and all GTK3/X11 runtime library dependencies on Linux (linking only `libc`, `libm`, and `libgcc_s`).
+- **Parallel tool attribution (`src/engine.rs`)**: Excluded instant meta-tools (`update_focus`, `update_steps`, etc.) in parallel tool batches so slowest-tool bottleneck attribution stays accurate.
 
 ## [0.1.7] - 2026-12-20
 
@@ -111,6 +115,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Security
 - Hardened loopback Settings HTTP server (Host/Origin validation, CSPRNG token, concurrency & size limits), `0700`/`0600` local state permissions, RFC 4180 formula-safe CSV export, `SQLITE_OPEN_READ_ONLY` agent log reads, and `rusqlite 0.44` upgrade (CVE-2026-119375).
 
+[0.1.8]: https://github.com/yoyosan/tokpulse/compare/v0.1.7...v0.1.8
+[0.1.7]: https://github.com/yoyosan/tokpulse/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/yoyosan/tokpulse/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/yoyosan/tokpulse/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/yoyosan/tokpulse/compare/v0.1.3...v0.1.4
