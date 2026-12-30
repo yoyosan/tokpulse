@@ -4,6 +4,15 @@ All notable changes to **TokPulse** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.9] - 2026-12-30
+
+### Performance
+- **Massive memory footprint reduction (2.8 GiB → ~20–146 MB peak, 1.1 GiB → ~40–140 MB RSS)**:
+  - **Streaming JSONL reader & bounded `Arc` parse cache (`src/providers/mod.rs`)**: Replaced whole-file `read_lossy_lines` with streaming `for_each_lossy_line` (64 KB `BufReader`, shrinks buffer after >256 KB lines), switched `FILE_PARSE_CACHE` to `Arc<Vec<RequestRecord>>` capped at 64 entries with LRU eviction, skipped caching on full scans, added `filter_recent_records`, and added per-adapter `sync_all_to_db`.
+  - **Typed zero-bloat parsers (`src/providers/`)**: Streamed all 6 JSONL providers and added custom streaming `serde` visitors in `claude.rs` and `gemini.rs` that count characters in-place and skip base64/tool payloads with zero heap allocation.
+  - **SQLite-backed incremental reports & WAL hygiene (`src/db.rs`, `src/report.rs`, `src/tray.rs`)**: Capped SQLite `cache_size = -4000` (~4 MB), enabled `wal_autocheckpoint = 1000` + periodic `wal_checkpoint(TRUNCATE)`, synced only the last 24h on tray background refreshes, rendered dashboards one provider at a time from SQLite, and skipped idle 15-minute rewrites when no new activity occurred.
+  - **Bounded threads & macOS heap trimming (`src/tray.rs`, `src/main.rs`, `src/macos_menu.rs`)**: Capped Rayon to 2 threads in `tokpulse tray` (4 in `tokpulse report`), wrapped AppKit menu calls in `autoreleasepool`, and purged empty macOS `libmalloc` magazines via `malloc_zone_pressure_relief` after report regeneration.
+
 ## [0.1.8] - 2026-12-23
 
 ### Added
