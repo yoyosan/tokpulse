@@ -106,7 +106,9 @@ fn open_db_at(p: &Path) -> rusqlite::Result<Connection> {
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
-         PRAGMA busy_timeout = 5000;",
+         PRAGMA busy_timeout = 5000;
+         PRAGMA cache_size = -4000;
+         PRAGMA wal_autocheckpoint = 1000;",
     )?;
 
     let ver: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -350,6 +352,59 @@ pub fn upsert_records(recs: &[RequestRecord]) {
         return;
     }
     let _ = with_db(|conn| upsert_records_on(conn, recs));
+}
+
+pub fn total_request_count() -> u64 {
+    with_db(|conn| {
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM requests", [], |r| r.get(0))?;
+        Ok(count.max(0) as u64)
+    })
+    .unwrap_or(0)
+}
+
+pub fn checkpoint_wal() {
+    let _ = with_db(|conn| conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);"));
+}
+
+pub fn load_provider_records(id: ProviderId) -> Vec<RequestRecord> {
+    with_db(|conn| load_provider_records_on(conn, id)).unwrap_or_default()
+}
+
+pub fn load_provider_records_on(
+    conn: &Connection,
+    id: ProviderId,
+) -> rusqlite::Result<Vec<RequestRecord>> {
+    let mut stmt = conn.prepare(
+        "SELECT model, session_id, request_id, project, start_ts, end_ts, first_block,
+                output_tokens, input_tokens, cache_read_tokens, cache_write_tokens,
+                thinking_tokens, text_chars, tool_exec_sec, harness_sec
+         FROM requests
+         WHERE provider = ?1
+         ORDER BY end_ts ASC",
+    )?;
+    let rows = stmt.query_map(params![id.slug()], |r| {
+        Ok(RequestRecord {
+            provider: id,
+            model: r.get(0)?,
+            session_id: r.get(1)?,
+            request_id: r.get(2)?,
+            project: r.get(3)?,
+            start: r.get(4)?,
+            end: r.get(5)?,
+            first_block: r.get(6)?,
+            output_tokens: r.get::<_, i64>(7)?.max(0) as u64,
+            input_tokens: r.get::<_, i64>(8)?.max(0) as u64,
+            cache_read_tokens: r.get::<_, i64>(9)?.max(0) as u64,
+            cache_write_tokens: r.get::<_, i64>(10)?.max(0) as u64,
+            thinking_tokens: r.get::<_, i64>(11)?.max(0) as u64,
+            text_chars: r.get::<_, i64>(12)?.max(0) as u64,
+            tool_exec_sec: r.get(13)?,
+            harness_sec: r.get(14)?,
+            is_subagent: false,
+            prev_tools: Vec::new(),
+        })
+    })?;
+    Ok(rows.flatten().collect())
 }
 
 pub fn baselines_from_db(now: f64) -> HashMap<ProviderId, HashMap<String, f64>> {
@@ -865,5 +920,28 @@ mod tests {
         assert_eq!(csv_escape("+cmd|' /C calc'!A0"), "'+cmd|' /C calc'!A0");
         assert_eq!(csv_escape("a,b\"c"), "\"a,b\"\"c\"");
         assert_eq!(csv_escape("normal-model"), "normal-model");
+    }
+
+    #[test]
+    fn load_provider_records_round_trips_persisted_rows() {
+        let tmp =
+            std::env::temp_dir().join(format!("tokpulse-test-load-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        let mut conn = open_db_at(&tmp).unwrap();
+
+        let r1 = mk_rec("req_load_1", 1_700_000_000.0, 1_700_000_008.0, 640);
+        let r2 = mk_rec("req_load_2", 1_700_000_010.0, 1_700_000_016.0, 480);
+        upsert_records_on(&mut conn, &[r1, r2]).unwrap();
+
+        let loaded = load_provider_records_on(&conn, ProviderId::Claude).unwrap();
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[0].request_id, "req_load_1");
+        assert_eq!(loaded[0].output_tokens, 640);
+        assert_eq!(loaded[0].cache_read_tokens, 49_000);
+        assert_eq!(loaded[0].first_block, Some(1_700_000_001.0));
+        assert_eq!(loaded[1].request_id, "req_load_2");
+        assert_eq!(loaded[1].text_chars, 1_500);
+
+        let _ = std::fs::remove_file(&tmp);
     }
 }

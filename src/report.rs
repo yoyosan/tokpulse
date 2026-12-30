@@ -382,20 +382,33 @@ pub fn write_compare_html(providers: &[Value], out: &Path) -> std::io::Result<()
     atomic_write_private(out, &html)
 }
 
-/// Shared single-pass report generator used by both CLI (`tokpulse report`) and tray.
-pub fn regenerate_all_reports(dir: &Path) -> std::io::Result<Vec<std::path::PathBuf>> {
+/// Shared report generator used by both CLI (`tokpulse report`) and tray.
+/// Syncs local agent logs into SQLite (`full_sync = true` scans all logs; `false` scans
+/// only files modified in the last 24h), then renders each provider dashboard one at a time
+/// from SQLite so historical records are never held in memory all at once.
+pub fn regenerate_all_reports(
+    dir: &Path,
+    full_sync: bool,
+) -> std::io::Result<Vec<std::path::PathBuf>> {
     std::fs::create_dir_all(dir)?;
-    let grouped = crate::providers::collect_all_grouped(None);
+    if full_sync || crate::db::total_request_count() == 0 {
+        crate::providers::sync_all_to_db(None);
+    } else {
+        let cutoff =
+            std::time::SystemTime::now().checked_sub(std::time::Duration::from_secs(86_400));
+        crate::providers::sync_all_to_db(cutoff);
+    }
+    crate::db::checkpoint_wal();
+
     let mut payloads = Vec::new();
     let mut nav = Vec::new();
     for id in ProviderId::ALL {
-        let Some(recs) = grouped.get(&id) else {
-            continue;
-        };
+        let recs = crate::db::load_provider_records(id);
         if recs.is_empty() {
             continue;
         }
-        let payload = build_provider_payload(id, recs);
+        let payload = build_provider_payload(id, &recs);
+        drop(recs);
         nav.push(json!({
             "slug": id.slug(),
             "name": id.display_name(),

@@ -110,10 +110,26 @@ fn is_report_stale(p: &PathBuf) -> bool {
         .unwrap_or(true)
 }
 
-fn regenerate_reports() -> PathBuf {
+fn regenerate_reports(full_sync: bool) -> PathBuf {
     let dir = report_dir();
-    let _ = report::regenerate_all_reports(&dir);
+    let _ = report::regenerate_all_reports(&dir, full_sync);
+    #[cfg(target_os = "macos")]
+    crate::macos_menu::trim_heap();
     dir
+}
+
+fn max_activity_ts(snap: &LiveSnapshot) -> f64 {
+    snap.providers
+        .iter()
+        .map(|p| p.latest_end)
+        .fold(0.0_f64, f64::max)
+}
+
+fn max_activity_ts(snap: &LiveSnapshot) -> f64 {
+    snap.providers
+        .iter()
+        .map(|p| p.latest_end)
+        .fold(0.0_f64, f64::max)
 }
 
 /// Rasterize a single brand glyph (+ optional bottom-right health dot) into an RGBA buffer
@@ -1464,7 +1480,7 @@ impl TrayApp {
                     std::thread::spawn(|| {
                         let cmp = report_dir().join("compare.html");
                         if is_report_stale(&cmp) {
-                            regenerate_reports();
+                            regenerate_reports(false);
                         }
                         let _ = open::that(&cmp);
                     });
@@ -1473,7 +1489,7 @@ impl TrayApp {
                     std::thread::spawn(move || {
                         let p = report_dir().join(format!("{slug}.html"));
                         if is_report_stale(&p) {
-                            regenerate_reports();
+                            regenerate_reports(false);
                         }
                         let _ = open::that(&p);
                     });
@@ -1495,7 +1511,7 @@ impl TrayApp {
                             let mut w = b_arc.write().unwrap();
                             *w = computed;
                         }
-                        regenerate_reports();
+                        regenerate_reports(true);
                         r_arc.store(false, Ordering::Relaxed);
                         let snap = {
                             let r = b_arc.read().unwrap();
@@ -1511,6 +1527,12 @@ impl TrayApp {
 }
 
 fn init_tray_app(sender: EventSender, poll_secs_override: Option<u64>, no_tray: bool) -> TrayApp {
+    // Keep Rayon thread count bounded so the background tray daemon doesn't spawn 16+
+    // worker threads and per-thread malloc arenas on high-core laptops.
+    let _ = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build_global();
+
     let menu_sender = sender.clone();
     MenuEvent::set_event_handler(Some(Arc::new(move |ev: MenuEvent| {
         menu_sender.send_event(UserEvent::MenuAction(ev.id.0));
@@ -1551,6 +1573,8 @@ fn init_tray_app(sender: EventSender, poll_secs_override: Option<u64>, no_tray: 
     let bg_baselines = Arc::clone(&baselines);
     let bg_cfg = Arc::clone(&cfg_shared);
     let bg_sender = sender.clone();
+    let mut last_activity_ts = max_activity_ts(&initial_snap);
+    let mut last_report_activity_ts = 0.0_f64;
     std::thread::spawn(move || {
         let computed = compute_all_baselines();
         {
@@ -1558,8 +1582,10 @@ fn init_tray_app(sender: EventSender, poll_secs_override: Option<u64>, no_tray: 
             *w = computed;
         }
         // Ensure offline HTML reports exist & stay fresh for Plasma widget clicks
-        if is_report_stale(&report_dir().join("compare.html")) {
-            regenerate_reports();
+        let cmp_path = report_dir().join("compare.html");
+        if is_report_stale(&cmp_path) {
+            regenerate_reports(false);
+            last_report_activity_ts = last_activity_ts;
         }
         let mut last_baseline = Instant::now();
         let cfg_path = crate::config::config_path();
@@ -1572,7 +1598,11 @@ fn init_tray_app(sender: EventSender, poll_secs_override: Option<u64>, no_tray: 
                     let mut w = bg_baselines.write().unwrap();
                     *w = computed;
                 }
-                regenerate_reports();
+                crate::db::checkpoint_wal();
+                if last_activity_ts > last_report_activity_ts || !cmp_path.exists() {
+                    regenerate_reports(false);
+                    last_report_activity_ts = last_activity_ts;
+                }
                 last_baseline = Instant::now();
             }
 
@@ -1596,6 +1626,7 @@ fn init_tray_app(sender: EventSender, poll_secs_override: Option<u64>, no_tray: 
                 let r = bg_baselines.read().unwrap();
                 collect_live_snapshot(&r)
             };
+            last_activity_ts = last_activity_ts.max(max_activity_ts(&snap));
             if !bg_sender.send_event(UserEvent::Snapshot(snap)) {
                 break;
             }

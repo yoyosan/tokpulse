@@ -13,18 +13,37 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::sync::{OnceLock, RwLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-type ParseCacheEntry = (u64, u128, Vec<RequestRecord>);
+const MAX_CACHE_ENTRIES: usize = 64;
+const EVICT_TO_ENTRIES: usize = 32;
+const READER_BUF_CAP: usize = 64 * 1024;
+const MAX_LINE_BUF_CAP: usize = 256 * 1024;
+
+struct ParseCacheEntry {
+    byte_len: u64,
+    mtime_nanos: u128,
+    last_used_tick: AtomicU64,
+    recs: Arc<Vec<RequestRecord>>,
+}
+
+static CACHE_TICK: AtomicU64 = AtomicU64::new(1);
 static FILE_PARSE_CACHE: OnceLock<RwLock<HashMap<PathBuf, ParseCacheEntry>>> = OnceLock::new();
 
 /// Memoize parsed records per file keyed by `(byte_len, mtime_nanos)` so unchanged
 /// active-window logs are never re-opened or re-parsed on 3-second tray polls.
-pub fn cached_parse_file<F>(path: &Path, parse_fn: F) -> Vec<RequestRecord>
+/// When `use_cache` is `false` (full-history scans), parses directly without reading
+/// or polluting the bounded live cache.
+pub fn cached_parse_file<F>(path: &Path, use_cache: bool, parse_fn: F) -> Arc<Vec<RequestRecord>>
 where
     F: FnOnce(&Path) -> Vec<RequestRecord>,
 {
+    if !use_cache {
+        return Arc::new(parse_fn(path));
+    }
+
     let meta = std::fs::metadata(path).ok();
     let key = meta.and_then(|m| {
         let len = m.len();
@@ -39,45 +58,90 @@ where
     let cache = FILE_PARSE_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
     if let Some((len, mt)) = key {
         if let Ok(r) = cache.read() {
-            if let Some((clen, cmt, recs)) = r.get(path) {
-                if *clen == len && *cmt == mt {
-                    return recs.clone();
+            if let Some(entry) = r.get(path) {
+                if entry.byte_len == len && entry.mtime_nanos == mt {
+                    let tick = CACHE_TICK.fetch_add(1, Ordering::Relaxed);
+                    entry.last_used_tick.store(tick, Ordering::Relaxed);
+                    return Arc::clone(&entry.recs);
                 }
             }
         }
     }
-    let recs = parse_fn(path);
+    let recs = Arc::new(parse_fn(path));
     if let Some((len, mt)) = key {
         if let Ok(mut w) = cache.write() {
-            if w.len() > 256 {
-                w.clear();
+            if !w.contains_key(path) && w.len() >= MAX_CACHE_ENTRIES {
+                let mut by_age: Vec<(PathBuf, u64)> = w
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.last_used_tick.load(Ordering::Relaxed)))
+                    .collect();
+                by_age.sort_by_key(|(_, tick)| *tick);
+                let to_remove = w.len().saturating_sub(EVICT_TO_ENTRIES);
+                for (old_k, _) in by_age.into_iter().take(to_remove) {
+                    w.remove(&old_k);
+                }
             }
-            w.insert(path.to_path_buf(), (len, mt, recs.clone()));
+            let tick = CACHE_TICK.fetch_add(1, Ordering::Relaxed);
+            w.insert(
+                path.to_path_buf(),
+                ParseCacheEntry {
+                    byte_len: len,
+                    mtime_nanos: mt,
+                    last_used_tick: AtomicU64::new(tick),
+                    recs: Arc::clone(&recs),
+                },
+            );
         }
     }
     recs
 }
 
-/// Read lines from a file without aborting on a single invalid UTF-8 byte sequence.
-pub fn read_lossy_lines(path: &Path) -> Vec<String> {
-    let Ok(f) = File::open(path) else {
-        return vec![];
+/// Flatten an `Arc<Vec<RequestRecord>>`, moving zero-copy on full scans (`None`)
+/// or cloning only records near/after `min_mtime` (with 1h slack for gap/block context).
+pub fn filter_recent_records(
+    recs: Arc<Vec<RequestRecord>>,
+    min_mtime: Option<SystemTime>,
+) -> Vec<RequestRecord> {
+    let Some(mt) = min_mtime else {
+        return Arc::try_unwrap(recs).unwrap_or_else(|a| (*a).clone());
     };
-    let mut reader = BufReader::new(f);
-    let mut out = Vec::new();
-    let mut buf = Vec::new();
+    let cutoff = mt
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+        - 3600.0;
+    recs.iter().filter(|r| r.end >= cutoff).cloned().collect()
+}
+
+/// Stream lines from a file without aborting on invalid UTF-8 bytes or buffering the whole file.
+/// Shrinks the reused line buffer back down after oversized lines (e.g., embedded base64 blobs).
+pub fn for_each_lossy_line<F>(path: &Path, mut f: F)
+where
+    F: FnMut(&str),
+{
+    let Ok(file) = File::open(path) else {
+        return;
+    };
+    let mut reader = BufReader::with_capacity(READER_BUF_CAP, file);
+    let mut buf = Vec::with_capacity(8 * 1024);
     loop {
         buf.clear();
         match reader.read_until(b'\n', &mut buf) {
             Ok(0) => break,
             Ok(_) => {
+                while matches!(buf.last(), Some(b'\n' | b'\r')) {
+                    buf.pop();
+                }
                 let s = String::from_utf8_lossy(&buf);
-                out.push(s.trim_end_matches(['\r', '\n']).to_string());
+                f(&s);
+                if buf.capacity() > MAX_LINE_BUF_CAP {
+                    buf.clear();
+                    buf.shrink_to(READER_BUF_CAP);
+                }
             }
             Err(_) => break,
         }
     }
-    out
 }
 
 pub fn now_unix_secs() -> f64 {
@@ -149,6 +213,20 @@ pub fn collect_all_since(min_mtime: Option<SystemTime>) -> Vec<RequestRecord> {
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     all
+}
+
+/// Syncs all providers into SQLite one adapter at a time (dropping each adapter's
+/// records before moving to the next) to minimize peak memory on full-history scans.
+pub fn sync_all_to_db(min_mtime: Option<SystemTime>) {
+    for adapter in all_adapters() {
+        let mut recs = adapter.collect_since(min_mtime);
+        if recs.is_empty() {
+            continue;
+        }
+        normalize_provider_routing(&mut recs);
+        fill_session_gaps(&mut recs);
+        crate::db::upsert_records(&recs);
+    }
 }
 
 /// Single-pass collection across all adapters, grouped by attributed `ProviderId`
@@ -227,5 +305,39 @@ mod tests {
         normalize_provider_routing(&mut recs);
         assert_eq!(recs[0].provider, ProviderId::DeepSeek);
         assert_eq!(recs[1].provider, ProviderId::Claude);
+    }
+
+    #[test]
+    fn for_each_lossy_line_handles_crlf_lf_and_invalid_utf8() {
+        let tmp = std::env::temp_dir().join(format!("tokpulse-lossy-{}.log", std::process::id()));
+        std::fs::write(&tmp, b"first\r\nsecond\nhello \xff world\n").unwrap();
+        let mut lines = Vec::new();
+        for_each_lossy_line(&tmp, |l| lines.push(l.to_string()));
+        let _ = std::fs::remove_file(&tmp);
+
+        assert_eq!(lines, vec!["first", "second", "hello \u{FFFD} world"]);
+    }
+
+    #[test]
+    fn cached_parse_file_skips_cache_when_disabled() {
+        let tmp = std::env::temp_dir().join(format!("tokpulse-nocache-{}.log", std::process::id()));
+        std::fs::write(&tmp, "x").unwrap();
+        let mut calls = 0;
+        let _ = cached_parse_file(&tmp, false, |_| {
+            calls += 1;
+            vec![]
+        });
+        let _ = cached_parse_file(&tmp, false, |_| {
+            calls += 1;
+            vec![]
+        });
+        assert_eq!(calls, 2);
+        let in_cache = FILE_PARSE_CACHE
+            .get()
+            .and_then(|c| c.read().ok())
+            .map(|r| r.contains_key(&tmp))
+            .unwrap_or(false);
+        assert!(!in_cache, "use_cache=false must not insert into cache");
+        let _ = std::fs::remove_file(&tmp);
     }
 }

@@ -192,8 +192,12 @@ fn main() {
             }
         }
         Commands::Report { out_dir, open } => {
+            let _ = rayon::ThreadPoolBuilder::new()
+                .num_threads(4)
+                .build_global();
             let dir = out_dir.unwrap_or_else(|| db::state_dir().join("reports"));
-            let written = report::regenerate_all_reports(&dir).expect("failed to generate reports");
+            let written =
+                report::regenerate_all_reports(&dir, true).expect("failed to generate reports");
             for p in &written {
                 println!("wrote {}", p.display());
             }

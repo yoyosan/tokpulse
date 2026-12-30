@@ -281,7 +281,7 @@ fn handle_conn<F>(
         }
         ("POST", "/api/reports/refresh") => {
             let dir = db::state_dir().join("reports");
-            match crate::report::regenerate_all_reports(&dir) {
+            match crate::report::regenerate_all_reports(&dir, true) {
                 Ok(written) => {
                     let body = json!({
                         "ok": true,

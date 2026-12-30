@@ -1,12 +1,203 @@
-use super::{file_modified_since, iso_ts, read_lossy_lines, ProviderAdapter};
+use super::{
+    file_modified_since, filter_recent_records, for_each_lossy_line, iso_ts, ProviderAdapter,
+};
 use crate::engine::TOOL_GAP_MAX_SEC;
 use crate::model::{ProviderId, RequestRecord};
 use rayon::prelude::*;
-use serde_json::Value;
+use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 use std::collections::HashMap;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use walkdir::WalkDir;
+
+#[derive(Default)]
+struct ContentSummary {
+    text_chars: u64,
+    tool_names: Vec<String>,
+}
+
+struct CharCount(u64);
+
+impl<'de> Deserialize<'de> for CharCount {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = CharCount;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("string or ignored value")
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(CharCount(v.chars().count() as u64))
+            }
+            fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+                Ok(CharCount(v.chars().count() as u64))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(CharCount(0))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(CharCount(0))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(CharCount(0))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(CharCount(0))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(CharCount(0))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(CharCount(0))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(CharCount(0))
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+struct ClaudeBlockSummary {
+    kind: Option<String>,
+    text_chars: u64,
+    name: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for ClaudeBlockSummary {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = ClaudeBlockSummary;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("content block object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut kind = None;
+                let mut text_chars = 0;
+                let mut name = None;
+                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "type" => kind = map.next_value::<Option<String>>()?,
+                        "text" => text_chars = map.next_value::<CharCount>()?.0,
+                        "name" => name = map.next_value::<Option<String>>()?,
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(ClaudeBlockSummary {
+                    kind,
+                    text_chars,
+                    name,
+                })
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(ClaudeBlockSummary {
+                    kind: None,
+                    text_chars: 0,
+                    name: None,
+                })
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(ClaudeBlockSummary {
+                    kind: None,
+                    text_chars: 0,
+                    name: None,
+                })
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(ClaudeBlockSummary {
+                    kind: None,
+                    text_chars: 0,
+                    name: None,
+                })
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+fn deser_content_summary<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<ContentSummary, D::Error> {
+    struct V;
+    impl<'de> Visitor<'de> for V {
+        type Value = ContentSummary;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("message content array or string")
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut summary = ContentSummary::default();
+            while let Some(blk) = seq.next_element::<ClaudeBlockSummary>()? {
+                match blk.kind.as_deref() {
+                    Some("text") => summary.text_chars += blk.text_chars,
+                    Some("tool_use") => {
+                        if let Some(n) = blk.name {
+                            summary.tool_names.push(n);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(summary)
+        }
+        fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+            Ok(ContentSummary::default())
+        }
+        fn visit_string<E>(self, _: String) -> Result<Self::Value, E> {
+            Ok(ContentSummary::default())
+        }
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(ContentSummary::default())
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+            Ok(ContentSummary::default())
+        }
+    }
+    deserializer.deserialize_any(V)
+}
+
+#[derive(Deserialize)]
+struct ClaudeOutDetails {
+    thinking_tokens: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct ClaudeUsage {
+    output_tokens: Option<u64>,
+    input_tokens: Option<u64>,
+    cache_read_input_tokens: Option<u64>,
+    cache_creation_input_tokens: Option<u64>,
+    output_tokens_details: Option<ClaudeOutDetails>,
+}
+
+#[derive(Deserialize)]
+struct ClaudeMsg {
+    id: Option<String>,
+    model: Option<String>,
+    usage: Option<ClaudeUsage>,
+    #[serde(default, deserialize_with = "deser_content_summary")]
+    content: ContentSummary,
+}
+
+#[derive(Deserialize)]
+struct ClaudeLine {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    timestamp: Option<String>,
+    #[serde(rename = "isMeta", default)]
+    is_meta: bool,
+    #[serde(rename = "requestId")]
+    request_id: Option<String>,
+    message: Option<ClaudeMsg>,
+}
 
 pub struct ClaudeAdapter;
 
@@ -37,9 +228,13 @@ impl ProviderAdapter for ClaudeAdapter {
             .map(|e| e.into_path())
             .collect();
 
+        let use_cache = min_mtime.is_some();
         files
             .par_iter()
-            .flat_map(|p| super::cached_parse_file(p, |fp| parse_file(&root, fp)))
+            .flat_map(|p| {
+                let recs = super::cached_parse_file(p, use_cache, |fp| parse_file(&root, fp));
+                filter_recent_records(recs, min_mtime)
+            })
             .collect()
     }
 }
@@ -82,10 +277,6 @@ fn project_of(root: &Path, path: &Path) -> String {
 }
 
 fn parse_file(root: &Path, path: &Path) -> Vec<RequestRecord> {
-    let lines = read_lossy_lines(path);
-    if lines.is_empty() {
-        return vec![];
-    }
     let is_sub = path.to_string_lossy().contains("subagents");
     let sid = path
         .file_stem()
@@ -101,23 +292,30 @@ fn parse_file(root: &Path, path: &Path) -> Vec<RequestRecord> {
     let mut prev_end: Option<f64> = None;
     let mut last_tools: Vec<String> = Vec::new();
 
-    for line in lines {
+    for_each_lossy_line(path, |line| {
         if !line.contains("\"timestamp\"") {
-            continue;
+            return;
         }
-        let Ok(d) = serde_json::from_str::<Value>(&line) else {
-            continue;
+        if !line.contains("\"output_tokens\"")
+            && !line.contains("\"api-request\"")
+            && !line.contains("\"type\":\"user\"")
+            && !line.contains("\"type\": \"user\"")
+        {
+            return;
+        }
+        let Ok(d) = serde_json::from_str::<ClaudeLine>(line) else {
+            return;
         };
-        let Some(kind) = d.get("type").and_then(|v| v.as_str()) else {
-            continue;
+        let Some(kind) = d.kind.as_deref() else {
+            return;
         };
-        let Some(t) = d.get("timestamp").and_then(|v| v.as_str()).and_then(iso_ts) else {
-            continue;
+        let Some(t) = d.timestamp.as_deref().and_then(iso_ts) else {
+            return;
         };
 
         if kind != "assistant" {
-            if d.get("isMeta").and_then(|v| v.as_bool()).unwrap_or(false) {
-                continue;
+            if d.is_meta {
+                return;
             }
             if kind == "api-request" {
                 start_api = Some(t);
@@ -127,55 +325,31 @@ fn parse_file(root: &Path, path: &Path) -> Vec<RequestRecord> {
                     None => t,
                 });
             }
-            continue;
+            return;
         }
 
-        let Some(msg) = d.get("message") else {
-            continue;
+        let Some(msg) = d.message else {
+            return;
         };
-        let model = msg.get("model").and_then(|v| v.as_str()).unwrap_or("?");
+        let model = msg.model.as_deref().unwrap_or("?");
         if model == "<synthetic>" {
-            continue;
+            return;
         }
-        let Some(u) = msg.get("usage") else { continue };
-        let Some(out_tok) = u.get("output_tokens").and_then(|v| v.as_u64()) else {
-            continue;
+        let Some(u) = msg.usage else { return };
+        let Some(out_tok) = u.output_tokens else {
+            return;
         };
-        let rid = d
-            .get("requestId")
-            .and_then(|v| v.as_str())
-            .or_else(|| msg.get("id").and_then(|v| v.as_str()))
-            .unwrap_or("")
-            .to_string();
+        let rid = d.request_id.or(msg.id).unwrap_or_default();
         if rid.is_empty() {
-            continue;
+            return;
         }
 
         let think = u
-            .pointer("/output_tokens_details/thinking_tokens")
-            .and_then(|v| v.as_u64())
+            .output_tokens_details
+            .and_then(|d| d.thinking_tokens)
             .unwrap_or(0);
-        let mut text_chars = 0u64;
-        let mut tools_here = Vec::new();
-        if let Some(arr) = msg.get("content").and_then(|v| v.as_array()) {
-            for c in arr {
-                match c.get("type").and_then(|v| v.as_str()) {
-                    Some("text") => {
-                        text_chars += c
-                            .get("text")
-                            .and_then(|v| v.as_str())
-                            .map(|s| s.chars().count() as u64)
-                            .unwrap_or(0)
-                    }
-                    Some("tool_use") => {
-                        if let Some(n) = c.get("name").and_then(|v| v.as_str()) {
-                            tools_here.push(n.to_string());
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
+        let text_chars = msg.content.text_chars;
+        let tools_here = msg.content.tool_names;
 
         if let Some(r) = reqs.get_mut(&rid) {
             let prev_r_end = r.end;
@@ -203,7 +377,7 @@ fn parse_file(root: &Path, path: &Path) -> Vec<RequestRecord> {
                 (Some(sa), _, _) => sa,
                 (None, Some(su), _) => su,
                 (None, None, Some(pe)) => pe,
-                _ => continue,
+                _ => return,
             };
             let prev_tools = std::mem::take(&mut last_tools);
             let (mut tool_exec, mut harness) = (0.0, 0.0);
@@ -229,15 +403,9 @@ fn parse_file(root: &Path, path: &Path) -> Vec<RequestRecord> {
                 end: t,
                 first_block: None,
                 output_tokens: out_tok,
-                input_tokens: u.get("input_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
-                cache_read_tokens: u
-                    .get("cache_read_input_tokens")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0),
-                cache_write_tokens: u
-                    .get("cache_creation_input_tokens")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0),
+                input_tokens: u.input_tokens.unwrap_or(0),
+                cache_read_tokens: u.cache_read_input_tokens.unwrap_or(0),
+                cache_write_tokens: u.cache_creation_input_tokens.unwrap_or(0),
                 thinking_tokens: think,
                 text_chars,
                 model: model.to_string(),
@@ -253,7 +421,7 @@ fn parse_file(root: &Path, path: &Path) -> Vec<RequestRecord> {
             reqs.insert(rid.clone(), rec);
             order.push(rid);
         }
-    }
+    });
 
     order
         .into_iter()

@@ -1,4 +1,6 @@
-use super::{file_modified_since, iso_ts, read_lossy_lines, ProviderAdapter};
+use super::{
+    file_modified_since, filter_recent_records, for_each_lossy_line, iso_ts, ProviderAdapter,
+};
 use crate::model::{ProviderId, RequestRecord};
 use rayon::prelude::*;
 use serde_json::Value;
@@ -38,9 +40,13 @@ impl ProviderAdapter for CodexAdapter {
             .map(|e| e.into_path())
             .collect();
 
+        let use_cache = min_mtime.is_some();
         files
             .par_iter()
-            .flat_map(|p| super::cached_parse_file(p, parse_rollout))
+            .flat_map(|p| {
+                let recs = super::cached_parse_file(p, use_cache, parse_rollout);
+                filter_recent_records(recs, min_mtime)
+            })
             .collect()
     }
 }
@@ -57,10 +63,6 @@ fn project_of(cwd: &str) -> String {
 }
 
 fn parse_rollout(path: &Path) -> Vec<RequestRecord> {
-    let lines = read_lossy_lines(path);
-    if lines.is_empty() {
-        return vec![];
-    }
     let fallback_sid = path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -77,15 +79,15 @@ fn parse_rollout(path: &Path) -> Vec<RequestRecord> {
     let mut cwd = String::new();
     let mut saw_modern_usage = false;
 
-    for line in lines {
+    for_each_lossy_line(path, |line| {
         if !line.contains("\"timestamp\"") {
-            continue;
+            return;
         }
-        let Ok(d) = serde_json::from_str::<Value>(&line) else {
-            continue;
+        let Ok(d) = serde_json::from_str::<Value>(line) else {
+            return;
         };
         let Some(ts) = d.get("timestamp").and_then(|v| v.as_str()).and_then(iso_ts) else {
-            continue;
+            return;
         };
         let dtype = d.get("type").and_then(|v| v.as_str()).unwrap_or("");
         let payload = d.get("payload").unwrap_or(&Value::Null);
@@ -149,12 +151,12 @@ fn parse_rollout(path: &Path) -> Vec<RequestRecord> {
                 let pt = std::mem::replace(&mut prev_tools, std::mem::take(&mut tools_acc));
                 let Some(u) = payload.get("usage") else {
                     prev_end = Some(ts);
-                    continue;
+                    return;
                 };
                 let out_tok = u.get("output_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
                 let Some(s) = start.filter(|&s| out_tok > 0 && s <= ts) else {
                     prev_end = Some(prev_end.map(|p| p.max(ts)).unwrap_or(ts));
-                    continue;
+                    return;
                 };
                 let inp = u.get("input_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
                 let cr = u
@@ -204,13 +206,13 @@ fn parse_rollout(path: &Path) -> Vec<RequestRecord> {
             "event_msg" if !saw_modern_usage => {
                 // Legacy Codex rollout schema: `event_msg` with `payload.type == "token_count"`
                 if payload.get("type").and_then(|v| v.as_str()) != Some("token_count") {
-                    continue;
+                    return;
                 }
                 let Some(u) = payload
                     .pointer("/info/last_token_usage")
                     .or_else(|| payload.get("usage"))
                 else {
-                    continue;
+                    return;
                 };
                 let start = last_input_ts.or(prev_end);
                 let t0 = first_output_ts;
@@ -221,7 +223,7 @@ fn parse_rollout(path: &Path) -> Vec<RequestRecord> {
                 let out_tok = u.get("output_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
                 let Some(s) = start.filter(|&s| out_tok > 0 && s <= ts) else {
                     prev_end = Some(prev_end.map(|p| p.max(ts)).unwrap_or(ts));
-                    continue;
+                    return;
                 };
                 let inp = u.get("input_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
                 let cr = u
@@ -256,7 +258,7 @@ fn parse_rollout(path: &Path) -> Vec<RequestRecord> {
             }
             _ => {}
         }
-    }
+    });
     out
 }
 

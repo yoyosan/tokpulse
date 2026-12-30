@@ -1,4 +1,6 @@
-use super::{file_modified_since, iso_ts, read_lossy_lines, ProviderAdapter};
+use super::{
+    file_modified_since, filter_recent_records, for_each_lossy_line, iso_ts, ProviderAdapter,
+};
 use crate::model::{ProviderId, RequestRecord};
 use rayon::prelude::*;
 use serde_json::Value;
@@ -41,9 +43,13 @@ impl ProviderAdapter for ZCodeAdapter {
             .map(|e| e.into_path())
             .collect();
 
+        let use_cache = min_mtime.is_some();
         files
             .par_iter()
-            .flat_map(|p| super::cached_parse_file(p, parse_rollout))
+            .flat_map(|p| {
+                let recs = super::cached_parse_file(p, use_cache, parse_rollout);
+                filter_recent_records(recs, min_mtime)
+            })
             .collect()
     }
 }
@@ -63,10 +69,6 @@ fn norm_sid(raw: &str, fallback: &str) -> String {
 }
 
 fn parse_rollout(path: &Path) -> Vec<RequestRecord> {
-    let lines = read_lossy_lines(path);
-    if lines.is_empty() {
-        return vec![];
-    }
     let fallback_sid = path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -74,30 +76,30 @@ fn parse_rollout(path: &Path) -> Vec<RequestRecord> {
         .to_string();
     let mut out = Vec::new();
     let mut prev_tools: Vec<String> = Vec::new();
-    for line in lines {
+    for_each_lossy_line(path, |line| {
         if !line.contains("\"outputTokens\"") {
-            continue;
+            return;
         }
-        let Ok(d) = serde_json::from_str::<Value>(&line) else {
-            continue;
+        let Ok(d) = serde_json::from_str::<Value>(line) else {
+            return;
         };
         if d.get("querySource")
             .and_then(|v| v.as_str())
             .unwrap_or("main_turn")
             != "main_turn"
         {
-            continue;
+            return;
         }
         let Some(resp) = d.get("response") else {
-            continue;
+            return;
         };
-        let Some(u) = resp.get("usage") else { continue };
+        let Some(u) = resp.get("usage") else { return };
         let out_tok = u.get("outputTokens").and_then(|v| v.as_u64()).unwrap_or(0);
         if out_tok == 0 {
-            continue;
+            return;
         }
         let Some(s) = d.get("startedAt").and_then(|v| v.as_str()).and_then(iso_ts) else {
-            continue;
+            return;
         };
         let dur_ms = d
             .get("durationMs")
@@ -112,7 +114,7 @@ fn parse_rollout(path: &Path) -> Vec<RequestRecord> {
         {
             c
         } else {
-            continue;
+            return;
         };
         let next_tools: Vec<String> = resp
             .get("toolCalls")
@@ -180,7 +182,7 @@ fn parse_rollout(path: &Path) -> Vec<RequestRecord> {
             harness_sec: 0.0,
             prev_tools: pt,
         });
-    }
+    });
     out
 }
 

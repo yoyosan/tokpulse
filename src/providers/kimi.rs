@@ -1,4 +1,4 @@
-use super::{file_modified_since, read_lossy_lines, ProviderAdapter};
+use super::{file_modified_since, filter_recent_records, for_each_lossy_line, ProviderAdapter};
 use crate::engine::TOOL_GAP_MAX_SEC;
 use crate::model::{ProviderId, RequestRecord};
 use rayon::prelude::*;
@@ -36,18 +36,18 @@ impl ProviderAdapter for KimiAdapter {
             .map(|e| e.into_path())
             .collect();
 
+        let use_cache = min_mtime.is_some();
         files
             .par_iter()
-            .flat_map(|p| super::cached_parse_file(p, |fp| parse_wire(&root, fp)))
+            .flat_map(|p| {
+                let recs = super::cached_parse_file(p, use_cache, |fp| parse_wire(&root, fp));
+                filter_recent_records(recs, min_mtime)
+            })
             .collect()
     }
 }
 
 fn parse_wire(root: &Path, path: &Path) -> Vec<RequestRecord> {
-    let lines = read_lossy_lines(path);
-    if lines.is_empty() {
-        return vec![];
-    }
     let path_str = path.to_string_lossy();
     let is_sub = !path_str.contains("/agents/main/") && !path_str.contains("\\agents\\main\\");
     let proj = path
@@ -90,15 +90,15 @@ fn parse_wire(root: &Path, path: &Path) -> Vec<RequestRecord> {
     let mut cur_model = "?".to_string();
     let mut last_tools: Vec<String> = Vec::new();
 
-    for line in lines {
+    for_each_lossy_line(path, |line| {
         if !line.contains("\"time\"") {
-            continue;
+            return;
         }
-        let Ok(d) = serde_json::from_str::<Value>(&line) else {
-            continue;
+        let Ok(d) = serde_json::from_str::<Value>(line) else {
+            return;
         };
         let Some(t_ms) = d.get("time").and_then(|v| v.as_f64()) else {
-            continue;
+            return;
         };
         let ts = t_ms / 1000.0;
         match d.get("type").and_then(|v| v.as_str()) {
@@ -108,7 +108,7 @@ fn parse_wire(root: &Path, path: &Path) -> Vec<RequestRecord> {
                 }
             }
             Some("context.append_loop_event") => {
-                let Some(ev) = d.get("event") else { continue };
+                let Some(ev) = d.get("event") else { return };
                 match ev.get("type").and_then(|v| v.as_str()) {
                     Some("step.begin") => {
                         step_start = Some(ts);
@@ -165,12 +165,12 @@ fn parse_wire(root: &Path, path: &Path) -> Vec<RequestRecord> {
                 let think_tok = std::mem::take(&mut step_think_tokens);
                 let txt_ch = std::mem::take(&mut step_text_chars);
                 let Some(s) = s.filter(|&s| ts > s) else {
-                    continue;
+                    return;
                 };
-                let Some(u) = d.get("usage") else { continue };
+                let Some(u) = d.get("usage") else { return };
                 let out_tok = u.get("output").and_then(|v| v.as_u64()).unwrap_or(0);
                 if out_tok == 0 {
-                    continue;
+                    return;
                 }
                 let pt = std::mem::take(&mut last_tools);
                 let tr_opt = last_tool_res.take();
@@ -221,7 +221,7 @@ fn parse_wire(root: &Path, path: &Path) -> Vec<RequestRecord> {
             }
             _ => {}
         }
-    }
+    });
     out
 }
 

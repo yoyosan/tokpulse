@@ -1,11 +1,84 @@
-use super::{file_modified_since, iso_ts, read_lossy_lines, ProviderAdapter};
+use super::{
+    file_modified_since, filter_recent_records, for_each_lossy_line, iso_ts, ProviderAdapter,
+};
 use crate::model::{ProviderId, RequestRecord};
 use rayon::prelude::*;
 use rusqlite::{Connection, OpenFlags};
-use serde_json::Value;
+use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 use std::collections::HashMap;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+
+fn deser_opt_char_count<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<u64>, D::Error> {
+    struct V;
+    impl<'de> Visitor<'de> for V {
+        type Value = Option<u64>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("optional string")
+        }
+        fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(Some(v.chars().count() as u64))
+        }
+        fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+            Ok(Some(v.chars().count() as u64))
+        }
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_none<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            while seq.next_element::<IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+    }
+    deserializer.deserialize_any(V)
+}
+
+#[derive(Deserialize)]
+struct GeminiToolCall {
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GeminiLine {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    step_index: Option<i64>,
+    created_at: Option<String>,
+    output_tokens: Option<u64>,
+    input_tokens: Option<u64>,
+    cache_read_tokens: Option<u64>,
+    model: Option<String>,
+    #[serde(default, deserialize_with = "deser_opt_char_count")]
+    thinking: Option<u64>,
+    #[serde(default, deserialize_with = "deser_opt_char_count")]
+    response: Option<u64>,
+    #[serde(default, deserialize_with = "deser_opt_char_count")]
+    content: Option<u64>,
+    tool_calls: Option<Vec<GeminiToolCall>>,
+}
 
 pub struct GeminiAdapter;
 
@@ -35,6 +108,7 @@ impl ProviderAdapter for GeminiAdapter {
             .filter_map(|e| e.file_name().into_string().ok())
             .collect();
 
+        let use_cache = min_mtime.is_some();
         cids.par_iter()
             .flat_map(|cid| {
                 let tp = brain
@@ -46,7 +120,10 @@ impl ProviderAdapter for GeminiAdapter {
                     return vec![];
                 }
                 let db_p = convs.join(format!("{cid}.db"));
-                super::cached_parse_file(&tp, |fp| parse_conversation(cid, fp, &db_p))
+                let recs = super::cached_parse_file(&tp, use_cache, |fp| {
+                    parse_conversation(cid, fp, &db_p)
+                });
+                filter_recent_records(recs, min_mtime)
             })
             .collect()
     }
@@ -165,100 +242,101 @@ fn load_db_timings(db_path: &Path) -> HashMap<i64, (f64, Option<f64>, f64)> {
 
 fn parse_conversation(cid: &str, tpath: &Path, db_path: &Path) -> Vec<RequestRecord> {
     let timings = load_db_timings(db_path);
-    let entries: Vec<Value> = read_lossy_lines(tpath)
-        .into_iter()
-        .filter_map(|l| serde_json::from_str::<Value>(&l).ok())
-        .collect();
-
     let mut out = Vec::new();
     let mut prev_tools: Vec<String> = Vec::new();
+    let mut pending_fallback: Option<RequestRecord> = None;
     let sid = cid.to_string();
 
-    for (i, d) in entries.iter().enumerate() {
-        if d.get("type").and_then(|v| v.as_str()) != Some("PLANNER_RESPONSE") {
-            continue;
-        }
-        let out_tok = d.get("output_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
-        if out_tok == 0 {
-            continue;
-        }
-        let idx = d.get("step_index").and_then(|v| v.as_i64()).unwrap_or(-1);
-        let (start, t0, end) = if let Some(&(s, t0, e)) = timings.get(&idx) {
-            (s, t0, e)
-        } else {
-            let Some(s) = d
-                .get("created_at")
-                .and_then(|v| v.as_str())
-                .and_then(iso_ts)
-            else {
-                continue;
-            };
-            let Some(e) = entries
-                .get(i + 1)
-                .and_then(|n| n.get("created_at"))
-                .and_then(|v| v.as_str())
-                .and_then(iso_ts)
-                .filter(|&e| e > s && e - s <= 900.0)
-            else {
-                continue;
-            };
-            (s, None, e)
+    for_each_lossy_line(tpath, |line| {
+        let Ok(d) = serde_json::from_str::<GeminiLine>(line) else {
+            return;
         };
+
+        // Resolve any immediately preceding fallback record using this line's created_at.
+        if let Some(mut rec) = pending_fallback.take() {
+            if let Some(e) = d
+                .created_at
+                .as_deref()
+                .and_then(iso_ts)
+                .filter(|&e| e > rec.start && e - rec.start <= 900.0)
+            {
+                rec.end = e;
+                out.push(rec);
+            }
+        }
+
+        if d.kind.as_deref() != Some("PLANNER_RESPONSE") {
+            return;
+        }
+        let out_tok = d.output_tokens.unwrap_or(0);
+        if out_tok == 0 {
+            return;
+        }
+        let idx = d.step_index.unwrap_or(-1);
         let next_tools: Vec<String> = d
-            .get("tool_calls")
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|tc| tc.get("name").and_then(|v| v.as_str()).map(String::from))
-                    .collect()
-            })
+            .tool_calls
+            .map(|arr| arr.into_iter().filter_map(|tc| tc.name).collect())
             .unwrap_or_default();
         let pt = std::mem::replace(&mut prev_tools, next_tools);
 
-        let think_chars = d
-            .get("thinking")
-            .and_then(|v| v.as_str())
-            .map(|s| s.chars().count() as u64)
-            .unwrap_or(0);
-        let text_chars = d
-            .get("response")
-            .or_else(|| d.get("content"))
-            .and_then(|v| v.as_str())
-            .map(|s| s.chars().count() as u64)
-            .unwrap_or(0);
-        let req_id = if idx >= 0 {
-            format!("step:{idx}")
-        } else {
-            format!("ts:{}", (start * 1000.0).round() as i64)
-        };
-        out.push(RequestRecord {
-            provider: ProviderId::Gemini,
-            start,
-            end,
-            first_block: t0,
-            output_tokens: out_tok,
-            input_tokens: d.get("input_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
-            cache_read_tokens: d
-                .get("cache_read_tokens")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0),
-            cache_write_tokens: 0,
-            thinking_tokens: think_chars / 4,
-            text_chars,
-            model: d
-                .get("model")
-                .and_then(|v| v.as_str())
-                .unwrap_or("?")
-                .to_string(),
-            session_id: sid.clone(),
-            request_id: req_id,
-            project: "antigravity".to_string(),
-            is_subagent: false,
-            tool_exec_sec: 0.0,
-            harness_sec: 0.0,
-            prev_tools: pt,
-        });
-    }
+        let think_chars = d.thinking.unwrap_or(0);
+        let text_chars = d.response.or(d.content).unwrap_or(0);
+        let model = d.model.unwrap_or_else(|| "?".to_string());
+
+        if let Some(&(start, t0, end)) = timings.get(&idx) {
+            let req_id = if idx >= 0 {
+                format!("step:{idx}")
+            } else {
+                format!("ts:{}", (start * 1000.0).round() as i64)
+            };
+            out.push(RequestRecord {
+                provider: ProviderId::Gemini,
+                start,
+                end,
+                first_block: t0,
+                output_tokens: out_tok,
+                input_tokens: d.input_tokens.unwrap_or(0),
+                cache_read_tokens: d.cache_read_tokens.unwrap_or(0),
+                cache_write_tokens: 0,
+                thinking_tokens: think_chars / 4,
+                text_chars,
+                model,
+                session_id: sid.clone(),
+                request_id: req_id,
+                project: "antigravity".to_string(),
+                is_subagent: false,
+                tool_exec_sec: 0.0,
+                harness_sec: 0.0,
+                prev_tools: pt,
+            });
+        } else if let Some(start) = d.created_at.as_deref().and_then(iso_ts) {
+            let req_id = if idx >= 0 {
+                format!("step:{idx}")
+            } else {
+                format!("ts:{}", (start * 1000.0).round() as i64)
+            };
+            pending_fallback = Some(RequestRecord {
+                provider: ProviderId::Gemini,
+                start,
+                end: start,
+                first_block: None,
+                output_tokens: out_tok,
+                input_tokens: d.input_tokens.unwrap_or(0),
+                cache_read_tokens: d.cache_read_tokens.unwrap_or(0),
+                cache_write_tokens: 0,
+                thinking_tokens: think_chars / 4,
+                text_chars,
+                model,
+                session_id: sid.clone(),
+                request_id: req_id,
+                project: "antigravity".to_string(),
+                is_subagent: false,
+                tool_exec_sec: 0.0,
+                harness_sec: 0.0,
+                prev_tools: pt,
+            });
+        }
+    });
     out
 }
 

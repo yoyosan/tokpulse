@@ -1,6 +1,7 @@
 #![cfg(target_os = "macos")]
 #![allow(unsafe_code)]
 
+use objc2::rc::autoreleasepool;
 use objc2::AllocAnyThread;
 use objc2_app_kit::{NSAttributedStringAttachmentConveniences, NSImage, NSMenu, NSTextAttachment};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
@@ -41,7 +42,7 @@ pub fn set_submenu_inline_icon_title(
         return;
     };
 
-    unsafe {
+    autoreleasepool(|_| unsafe {
         let menu = &*(ns_menu_ptr as *const NSMenu);
         let Some(item) = menu.itemAtIndex(item_index) else {
             return;
@@ -71,17 +72,31 @@ pub fn set_submenu_inline_icon_title(
 
         item.setImage(None);
         item.setAttributedTitle(Some(&combined));
-    }
+    });
 }
 
 /// Returns `true` while AppKit is actively tracking an open `NSMenu` / submenu
 /// (`NSEventTrackingRunLoopMode`). Mutating `NSStatusItem` or `NSMenu` items while
 /// tracking cancels menu tracking on macOS and forcibly closes the dropdown.
 pub fn is_menu_tracking() -> bool {
-    let run_loop = NSRunLoop::currentRunLoop();
-    let Some(mode) = run_loop.currentMode() else {
-        return false;
-    };
-    let s = mode.to_string();
-    s != "kCFRunLoopDefaultMode" && s != "NSDefaultRunLoopMode"
+    autoreleasepool(|_| {
+        let run_loop = NSRunLoop::currentRunLoop();
+        let Some(mode) = run_loop.currentMode() else {
+            return false;
+        };
+        let s = mode.to_string();
+        s != "kCFRunLoopDefaultMode" && s != "NSDefaultRunLoopMode"
+    })
+}
+
+extern "C" {
+    fn malloc_zone_pressure_relief(zone: *mut c_void, goal: usize) -> usize;
+}
+
+/// Ask macOS libmalloc to purge empty magazines back to the OS after large bursts
+/// (such as report regeneration) so RSS does not stay artificially inflated.
+pub fn trim_heap() {
+    unsafe {
+        let _ = malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+    }
 }

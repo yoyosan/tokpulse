@@ -1,4 +1,7 @@
-use super::{file_modified_since, iso_ts, now_unix_secs, read_lossy_lines, ProviderAdapter};
+use super::{
+    file_modified_since, filter_recent_records, for_each_lossy_line, iso_ts, now_unix_secs,
+    ProviderAdapter,
+};
 use crate::model::{ProviderId, RequestRecord};
 use rayon::prelude::*;
 use serde_json::Value;
@@ -38,18 +41,18 @@ impl ProviderAdapter for DeepSeekAdapter {
             .map(|e| e.into_path())
             .collect();
 
+        let use_cache = min_mtime.is_some();
         files
             .par_iter()
-            .flat_map(|p| super::cached_parse_file(p, parse_jsonl))
+            .flat_map(|p| {
+                let recs = super::cached_parse_file(p, use_cache, parse_jsonl);
+                filter_recent_records(recs, min_mtime)
+            })
             .collect()
     }
 }
 
 fn parse_jsonl(path: &Path) -> Vec<RequestRecord> {
-    let lines = read_lossy_lines(path);
-    if lines.is_empty() {
-        return vec![];
-    }
     let sid = path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -57,12 +60,12 @@ fn parse_jsonl(path: &Path) -> Vec<RequestRecord> {
         .to_string();
     let max_ts = now_unix_secs() + 300.0;
     let mut out = Vec::new();
-    for line in lines {
-        let Ok(v) = serde_json::from_str::<Value>(&line) else {
-            continue;
+    for_each_lossy_line(path, |line| {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            return;
         };
         let Some(usage) = v.get("usage") else {
-            continue;
+            return;
         };
         let out_t = usage
             .get("completion_tokens")
@@ -70,7 +73,7 @@ fn parse_jsonl(path: &Path) -> Vec<RequestRecord> {
             .and_then(|x| x.as_u64())
             .unwrap_or(0);
         if out_t == 0 {
-            continue;
+            return;
         }
         let inp_t = usage
             .get("prompt_tokens")
@@ -104,7 +107,7 @@ fn parse_jsonl(path: &Path) -> Vec<RequestRecord> {
             raw_end
         };
         if !dur.is_finite() || !end.is_finite() || dur <= 0.0 || end <= 0.0 || end > max_ts {
-            continue;
+            return;
         }
         let model = v
             .get("model")
@@ -136,7 +139,7 @@ fn parse_jsonl(path: &Path) -> Vec<RequestRecord> {
             harness_sec: 0.0,
             prev_tools: Vec::new(),
         });
-    }
+    });
     out
 }
 
