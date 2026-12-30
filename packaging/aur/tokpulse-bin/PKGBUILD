@@ -1,6 +1,6 @@
 # Maintainer: Marius P <contact@handcraftsoftware.ro>
 pkgname=tokpulse-bin
-pkgver=0.1.8
+pkgver=0.1.9
 pkgrel=1
 pkgdesc="100% local, zero-telemetry AI coding agent throughput & bottleneck monitor (pre-built binary)"
 arch=('x86_64')
@@ -15,7 +15,7 @@ provides=('tokpulse')
 conflicts=('tokpulse')
 options=('!strip' '!debug')
 source=("${pkgname}-${pkgver}.tar.gz::https://github.com/yoyosan/tokpulse/releases/download/v${pkgver}/tokpulse-v${pkgver}-x86_64-unknown-linux-gnu.tar.gz")
-sha256sums=('0b751e35771de4a55c8ed6327e3e5efdbe4ae34c35e22ec7d55a0aa3ef791950')
+sha256sums=('cbe9318fcf9c768d5c2fa6edc8bd891ed5ac66c8b92ff13521706a41b2ea3e3d')
 
 package() {
   install -Dm755 "${srcdir}/tokpulse" "${pkgdir}/usr/bin/tokpulse"

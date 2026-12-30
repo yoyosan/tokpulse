@@ -1,12 +1,12 @@
 {
-    "version": "0.1.8",
+    "version": "0.1.9",
     "description": "100% local, zero-telemetry AI coding agent throughput, prompt-processing & model-vs-harness bottleneck monitor",
     "homepage": "https://github.com/yoyosan/tokpulse",
     "license": "MIT",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/yoyosan/tokpulse/releases/download/v0.1.8/tokpulse-v0.1.8-x86_64-pc-windows-msvc.zip",
-            "hash": "4bca1fc9ab6cb3dd3f4e5dfcea2636dde1133e1295284daec2e1dccf1000d51b"
+            "url": "https://github.com/yoyosan/tokpulse/releases/download/v0.1.9/tokpulse-v0.1.9-x86_64-pc-windows-msvc.zip",
+            "hash": "b5108d43d28f0ab8c8471f39398caff8167ba4ca39734d14c54c76c92d354a7a"
         }
     },
     "bin": "tokpulse.exe",

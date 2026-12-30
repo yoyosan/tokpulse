@@ -1,23 +1,23 @@
 class Tokpulse < Formula
   desc "100% local, zero-telemetry AI coding agent throughput & bottleneck monitor"
   homepage "https://github.com/yoyosan/tokpulse"
-  version "0.1.8"
+  version "0.1.9"
   license "MIT"
 
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/yoyosan/tokpulse/releases/download/v0.1.8/tokpulse-v0.1.8-aarch64-apple-darwin.tar.gz"
-      sha256 "a65796d427a1f8967def0e6bd47355bfc2fcf81eecc175dc5626a78b12ab18c7"
+      url "https://github.com/yoyosan/tokpulse/releases/download/v0.1.9/tokpulse-v0.1.9-aarch64-apple-darwin.tar.gz"
+      sha256 "162ef2e87508ce11a7b5610b2304749112be3d08f8b0eaf175f835bddd295898"
     else
-      url "https://github.com/yoyosan/tokpulse/releases/download/v0.1.8/tokpulse-v0.1.8-x86_64-apple-darwin.tar.gz"
-      sha256 "33052c57609ba0074da57e3bf77c771e2dfc88a703e3c113a0610dc9cb8f1417"
+      url "https://github.com/yoyosan/tokpulse/releases/download/v0.1.9/tokpulse-v0.1.9-x86_64-apple-darwin.tar.gz"
+      sha256 "bf70abef54551e33e9342b72ab197de5b7161fccee85fe851211256446754ed3"
     end
   end
 
   on_linux do
     if Hardware::CPU.intel?
-      url "https://github.com/yoyosan/tokpulse/releases/download/v0.1.8/tokpulse-v0.1.8-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "0b751e35771de4a55c8ed6327e3e5efdbe4ae34c35e22ec7d55a0aa3ef791950"
+      url "https://github.com/yoyosan/tokpulse/releases/download/v0.1.9/tokpulse-v0.1.9-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "cbe9318fcf9c768d5c2fa6edc8bd891ed5ac66c8b92ff13521706a41b2ea3e3d"
     end
   end
 
