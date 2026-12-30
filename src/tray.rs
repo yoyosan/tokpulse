@@ -125,13 +125,6 @@ fn max_activity_ts(snap: &LiveSnapshot) -> f64 {
         .fold(0.0_f64, f64::max)
 }
 
-fn max_activity_ts(snap: &LiveSnapshot) -> f64 {
-    snap.providers
-        .iter()
-        .map(|p| p.latest_end)
-        .fold(0.0_f64, f64::max)
-}
-
 /// Rasterize a single brand glyph (+ optional bottom-right health dot) into an RGBA buffer
 /// at pixel offset `(ox, oy)` within a canvas of width `canvas_w` and height `canvas_h`.
 #[allow(clippy::too_many_arguments)]
