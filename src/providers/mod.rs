@@ -113,16 +113,13 @@ pub fn filter_recent_records(
     recs.iter().filter(|r| r.end >= cutoff).cloned().collect()
 }
 
-/// Stream lines from a file without aborting on invalid UTF-8 bytes or buffering the whole file.
-/// Shrinks the reused line buffer back down after oversized lines (e.g., embedded base64 blobs).
-pub fn for_each_lossy_line<F>(path: &Path, mut f: F)
+/// Stream lines from any `BufRead` source without aborting on invalid UTF-8 bytes or
+/// buffering the whole stream. Shrinks the reused line buffer after oversized lines.
+fn for_each_lossy_line_reader<R, F>(reader: &mut R, mut f: F)
 where
+    R: BufRead,
     F: FnMut(&str),
 {
-    let Ok(file) = File::open(path) else {
-        return;
-    };
-    let mut reader = BufReader::with_capacity(READER_BUF_CAP, file);
     let mut buf = Vec::with_capacity(8 * 1024);
     loop {
         buf.clear();
@@ -141,6 +138,41 @@ where
             }
             Err(_) => break,
         }
+    }
+}
+
+/// Stream lines from a plain file without aborting on invalid UTF-8 bytes or buffering the whole file.
+pub fn for_each_lossy_line<F>(path: &Path, f: F)
+where
+    F: FnMut(&str),
+{
+    let Ok(file) = File::open(path) else {
+        return;
+    };
+    let mut reader = BufReader::with_capacity(READER_BUF_CAP, file);
+    for_each_lossy_line_reader(&mut reader, f);
+}
+
+/// Stream lines from a zstd-compressed file (supporting concatenated multi-frame streams
+/// such as DeepSeek Harness `session.v4.jsonl.zstd`) using pure-Rust `ruzstd`.
+pub fn for_each_lossy_zstd_line<F>(path: &Path, mut f: F)
+where
+    F: FnMut(&str),
+{
+    let Ok(file) = File::open(path) else {
+        return;
+    };
+    let mut raw_reader = BufReader::with_capacity(READER_BUF_CAP, file);
+    loop {
+        match raw_reader.fill_buf() {
+            Ok(buf) if !buf.is_empty() => {}
+            _ => break,
+        }
+        let Ok(decoder) = ruzstd::decoding::StreamingDecoder::new(&mut raw_reader) else {
+            break;
+        };
+        let mut dec_reader = BufReader::with_capacity(READER_BUF_CAP, decoder);
+        for_each_lossy_line_reader(&mut dec_reader, &mut f);
     }
 }
 

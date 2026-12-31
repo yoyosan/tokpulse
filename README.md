@@ -183,7 +183,7 @@ KPI summary cards, daily per-model output TPS with 10th–90th percentile bands 
 | **Claude Code** | `~/.claude/projects/**/*.jsonl` | Output TPS, TTFT, Prompt Read, Prefill, Tool vs Harness split |
 | **Gemini (Antigravity)** | `~/.gemini/antigravity/{brain,conversations}` | Output TPS, sub-second SQLite TTFT, Prompt Read, Tool attribution |
 | **Codex / ChatGPT** | `~/.codex/sessions/**/rollout-*.jsonl` | Output TPS, TTFT (first output item), Prompt Read, Tool attribution |
-| **DeepSeek** | `~/.deepseek/**/*.jsonl` + **auto-routed from any harness** | Any `deepseek*` model logged via Claude Code, OpenCode, ZCode, Codex, etc. |
+| **DeepSeek** | `~/.dsh/sessions/**/session*.jsonl.zstd`, `~/.deepseek/**/*.jsonl` + **auto-routed** | DeepSeek Harness CLI (`dsh`) + TTFT, cache & tool attribution (DeepSeek models only), plus any `deepseek*` model logged via another harness |
 | **Kimi Code** | `~/.kimi-code/sessions/**/wire.jsonl` | Exact ms `step.begin`→`usage.record`, Tool vs Harness split |
 | **ZCode / GLM** | `~/.zcode/cli/rollout/model-io-*.jsonl` | Exact `durationMs`, reasoning-aware stats |
 | **OpenCode** | `~/.local/share/opencode/opencode.db` | Read-only indexed SQLite queries, reasoning & cache stats |

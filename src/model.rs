@@ -130,14 +130,24 @@ impl ProviderId {
                     272_000
                 }
             }
-            Self::DeepSeek => 128_000,
+            Self::DeepSeek => {
+                if ml.contains("flash") || ml.contains("v4") {
+                    1_000_000
+                } else {
+                    128_000
+                }
+            }
             Self::Kimi => 256_000,
             Self::ZCode => 200_000,
             Self::OpenCode => {
                 if ml.contains("gemini") {
                     1_000_000
                 } else if ml.contains("deepseek") {
-                    128_000
+                    if ml.contains("flash") || ml.contains("v4") {
+                        1_000_000
+                    } else {
+                        128_000
+                    }
                 } else if ml.contains("astra") {
                     400_000
                 } else if ml.contains("gpt-") {
