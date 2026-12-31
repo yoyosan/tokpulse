@@ -4,6 +4,15 @@ All notable changes to **TokPulse** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.10] - 2026-12-31
+
+### Added
+- **Native DeepSeek Harness CLI (`dsh`) tracking (`src/providers/deepseek.rs`, `src/providers/mod.rs`)**:
+  - Added pure-Rust streaming zstd decompression (`ruzstd` `0.9`, zero C dependencies) supporting concatenated multi-frame `~/.dsh/sessions/**/session*.jsonl.zstd` logs (plus plain `.jsonl`).
+  - Parses `dsh` v1–v4 sessions with zero-bloat typed `serde` visitors, skipping streaming chunk noise and capturing millisecond TTFT, uncached `inputTokens`, KV-cache reads, reasoning/text counts, and tool-gap attribution (grouping `dsh-review.*` temp dirs cleanly as `dsh-review`).
+  - Strictly filters `dsh` sessions to `deepseek*` / `deepseek-official` turns so local (`omlx`, `mlx-dspark`) and other providers (`kimi-coding`, `zai`) are not mixed into DeepSeek stats.
+- **DeepSeek 1M context window (`src/model.rs`)**: Updated context window calculation to `1,000,000` for DeepSeek `flash` and `v4` models.
+
 ## [0.1.9] - 2026-12-30
 
 ### Performance
