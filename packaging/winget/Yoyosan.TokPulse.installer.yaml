@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json
 PackageIdentifier: Yoyosan.TokPulse
-PackageVersion: 0.1.9
+PackageVersion: 0.1.10
 InstallerType: zip
 NestedInstallerType: portable
 NestedInstallerFiles:
@@ -8,7 +8,7 @@ NestedInstallerFiles:
     PortableCommandAlias: tokpulse
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/yoyosan/tokpulse/releases/download/v0.1.9/tokpulse-v0.1.9-x86_64-pc-windows-msvc.zip
-    InstallerSha256: B5108D43D28F0AB8C8471F39398CAFF8167BA4CA39734D14C54C76C92D354A7A
+    InstallerUrl: https://github.com/yoyosan/tokpulse/releases/download/v0.1.10/tokpulse-v0.1.10-x86_64-pc-windows-msvc.zip
+    InstallerSha256: 64774D74695AA0A448EC42889DA84838D42F507D9BBFE826B7D589AB16BCC150
 ManifestType: installer
 ManifestVersion: 1.9.0
