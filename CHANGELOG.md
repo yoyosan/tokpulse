@@ -4,6 +4,17 @@ All notable changes to **TokPulse** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.11] - 2027-01-02
+
+### Added
+- **Read-only Privacy & Harness Hygiene Audit (`tokpulse doctor`, `tokpulse doctor --hygiene-only`, `src/hygiene.rs`)**:
+  - **Telemetry opt-out audit**: checks local opt-out settings offline with zero network calls and zero secret output for Claude Code (`DISABLE_TELEMETRY`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `DISABLE_ERROR_REPORTING` in env or `~/.claude/settings.json`), Codex (`[analytics] enabled = false` in `~/.codex/config.toml`), and Kimi Code (top-level `telemetry = false` in `~/.kimi-code/config.toml`).
+  - **Harness overhead & log bloat hygiene**: counts enabled MCP servers, hooks (highlighting hot `PreToolUse` / `PostToolUse` handlers), and plugins across Claude Code, Codex (deduplicating `.env`/`.tools.*` subtables), and OpenCode, and measures raw local agent log directories in parallel (flagging directories `>= 5.0 GiB`).
+
+### Security & Dependencies
+- Updated `zbus` from `5.19.2` to `5.19.3` (and `zbus_macros` to `5.19.3`) to resolve `RUSTSEC-2026-0752` (D-Bus service deadlock).
+- Upgraded `tray-icon` from `0.28.0` to `0.29.0`.
+
 ## [0.1.10] - 2026-12-31
 
 ### Added
