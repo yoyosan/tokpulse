@@ -99,8 +99,9 @@ tokpulse blocks
 # Show daily throughput, cache hit rate, cost & KV-cache savings from history.db
 tokpulse daily --days 7
 
-# Detect local agent logs & print live model-vs-harness bottleneck diagnosis
+# Detect local agent logs, diagnose bottlenecks & audit telemetry/harness hygiene
 tokpulse doctor
+tokpulse doctor --hygiene-only
 
 # Side-by-side summary table across all detected providers
 tokpulse summary
@@ -157,6 +158,11 @@ Compares each model's live median speed against **that exact model's rolling 7-d
 ### 4. Persistent SQLite Warehouse, 5-Hour Blocks & Smart Alerts
 - **Local SQLite Warehouse (`~/.tokpulse/history.db`):** Preserves metadata-only history even after coding agents purge 30-day JSONL logs, powers instant 7-day baselines, tracks **5-hour rolling blocks** + **KV-cache dollar savings**, and exports RFC 4180 formula-safe CSV.
 - **Smart OS Notifications:** Rate-limited (15m cooldown) native alerts on macOS, Linux, and Windows when a model is throttled or a KV-cache bust hits.
+
+### 5. Read-Only Privacy & Harness Hygiene Audit (`tokpulse doctor`)
+Runs 100% offline with zero network calls and zero secret output (or fast-path with `tokpulse doctor --hygiene-only`):
+- **Telemetry Opt-Out Audit:** checks local opt-out flags for Claude Code (`DISABLE_TELEMETRY`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `DISABLE_ERROR_REPORTING` in env or `~/.claude/settings.json`), Codex (`[analytics] enabled = false` in `~/.codex/config.toml`), and Kimi Code (`telemetry = false` in `~/.kimi-code/config.toml`).
+- **Harness Overhead & Log Bloat:** flags high MCP server / hook / plugin counts (including hot `PreToolUse` / `PostToolUse` hooks) that inflate TTFT and tool latency, and reports local agent log directories exceeding `5.0 GiB`.
 
 ---
 

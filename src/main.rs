@@ -2,6 +2,7 @@ mod autostart;
 mod config;
 mod db;
 mod engine;
+mod hygiene;
 mod live;
 #[cfg(target_os = "macos")]
 mod macos_menu;
@@ -36,11 +37,14 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Detect local agent logs and diagnose recent model-vs-harness bottlenecks
+    /// Detect local agent logs, diagnose bottlenecks, and audit telemetry/harness hygiene
     Doctor {
         /// Lookback window in minutes for live bottleneck diagnosis (default: 60)
         #[arg(long, default_value_t = 60)]
         window_min: u64,
+        /// Skip log parsing and run only the read-only telemetry & harness hygiene checks
+        #[arg(long)]
+        hygiene_only: bool,
     },
     /// Print a side-by-side summary table across all detected providers
     Summary,
@@ -106,50 +110,60 @@ fn fmt_opt(v: Option<f64>, dec: usize) -> String {
 fn main() {
     let cli = Cli::parse();
     match cli.cmd {
-        Commands::Doctor { window_min } => {
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_secs_f64())
-                .unwrap_or(0.0);
-            let cutoff = now - (window_min as f64) * 60.0;
+        Commands::Doctor {
+            window_min,
+            hygiene_only,
+        } => {
+            if hygiene_only {
+                println!("TokPulse Doctor — Privacy & Harness Hygiene Check\n");
+            } else {
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs_f64())
+                    .unwrap_or(0.0);
+                let cutoff = now - (window_min as f64) * 60.0;
 
-            println!("TokPulse Doctor — Local Agent Detection & Bottleneck Check\n");
-            let grouped = providers::collect_all_grouped(None);
-            for adapter in all_adapters() {
-                let id = adapter.id();
-                let recs = grouped.get(&id).cloned().unwrap_or_default();
-                let root = adapter.default_root();
-                let exists = root.as_ref().map(|p| p.exists()).unwrap_or(false);
-                if !exists && recs.is_empty() {
-                    println!("  [ ] {:22} (no logs found)", id.display_name());
-                    continue;
+                println!("TokPulse Doctor — Local Agent Detection & Bottleneck Check\n");
+                let grouped = providers::collect_all_grouped(None);
+                for adapter in all_adapters() {
+                    let id = adapter.id();
+                    let recs = grouped.get(&id).cloned().unwrap_or_default();
+                    let root = adapter.default_root();
+                    let exists = root.as_ref().map(|p| p.exists()).unwrap_or(false);
+                    if !exists && recs.is_empty() {
+                        println!("  [ ] {:22} (no logs found)", id.display_name());
+                        continue;
+                    }
+                    let baselines = rolling_7d_baselines(&recs);
+                    let recent: Vec<_> = recs.iter().filter(|r| r.end >= cutoff).collect();
+                    let base_str = baselines
+                        .get("__default__")
+                        .map(|b| format!("{b:.1} tok/s 7d base"))
+                        .unwrap_or_else(|| "no baseline".into());
+                    let routed_note = if !exists && !recs.is_empty() {
+                        " [routed]"
+                    } else {
+                        ""
+                    };
+                    println!(
+                        "  [x] {:22} {:6} reqs  ({}){}",
+                        id.display_name(),
+                        recs.len(),
+                        base_str,
+                        routed_note
+                    );
+                    if let Some(diag) = diagnose_window(id, &recent, &baselines) {
+                        println!("      {} {}", diag.badge, diag.headline);
+                        println!("        {}", diag.detail);
+                    }
                 }
-                let baselines = rolling_7d_baselines(&recs);
-                let recent: Vec<_> = recs.iter().filter(|r| r.end >= cutoff).collect();
-                let base_str = baselines
-                    .get("__default__")
-                    .map(|b| format!("{b:.1} tok/s 7d base"))
-                    .unwrap_or_else(|| "no baseline".into());
-                let routed_note = if !exists && !recs.is_empty() {
-                    " [routed]"
-                } else {
-                    ""
-                };
-                println!(
-                    "  [x] {:22} {:6} reqs  ({}){}",
-                    id.display_name(),
-                    recs.len(),
-                    base_str,
-                    routed_note
-                );
-                if let Some(diag) = diagnose_window(id, &recent, &baselines) {
-                    println!("      {} {}", diag.badge, diag.headline);
-                    println!("        {}", diag.detail);
+                if let Some(err) = db::last_db_error() {
+                    println!("\n  [!] Warehouse warning: {err}");
                 }
+                println!();
             }
-            if let Some(err) = db::last_db_error() {
-                println!("\n  [!] Warehouse warning: {err}");
-            }
+            let report = hygiene::run_audit();
+            hygiene::print_report(&report);
         }
         Commands::Summary => {
             println!(
